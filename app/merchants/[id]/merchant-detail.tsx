@@ -2,6 +2,7 @@
 import { LogoutButton } from "../../session-guard";
 import { installationCostUnit, installationIsFromAsset, assetLifecycleLabel } from "../../asset-lifecycle";
 import { missingDirectCost } from "../../installation-cost";
+import { InstallationCostBreakdown } from "../../installation-cost-breakdown";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -10,6 +11,7 @@ import {
   CalendarRange,
   CheckCircle2,
   CircleDollarSign,
+  CircleHelp,
   Plus,
   ReceiptText,
   Gift,
@@ -1192,6 +1194,8 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
   const productName = (id: number) =>
     data.products.find((row) => row.id === id)?.name ?? "-";
   const dealer = data.dealers.find((row) => row.id === summary.merchant.dealerId);
+  const showPromotionRevenue = dealer?.promotionRevenueEnabled === true;
+  const promotionRevenue = showPromotionRevenue ? (summary.merchant.promotionRevenue ?? 0) : 0;
   const showSettlementVat = dealer?.settlementVatEnabled !== false;
   const detailFields = merchantDetailFieldsFor(dealer);
   const hasDetailField = (key: MerchantDetailFieldKey) =>
@@ -1341,15 +1345,6 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
             )}
           </div>
         </section>
-        {dealer?.promotionRevenueEnabled === true && (
-          <PromotionRevenueField
-            key={JSON.stringify([merchantId, summary.merchant.promotionItems, summary.merchant.promotionRevenue])}
-            merchant={summary.merchant}
-            types={data.promotionTypes ?? []}
-            canEdit={data.access.role === "admin"}
-            onSaved={setData}
-          />
-        )}
         {[
           "expectedSummary",
           "paidSummary",
@@ -1394,17 +1389,45 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
             {hasDetailField("installationCostSummary") && (
               <article className="summary-card summary-cyan">
                 <Boxes />
-                <p className="mt-4 text-sm text-slate-500">
-                  전체 설치 원가 합계
-                </p>
+                <div className="mt-4 flex items-center gap-1 text-sm text-slate-500">
+                  <p>전체 설치 원가 합계</p>
+                  {showPromotionRevenue && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button type="button" className="shrink-0 rounded focus-visible:ring-2 focus-visible:ring-blue-500" aria-label="설치 원가 상세">
+                          <CircleHelp className="size-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <p>이 중 직접 입력분 {won(summary.directInstallationCost)}</p>
+                        <p>선택 기간 원가 {won(summary.installationCost)}</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                </div>
                 <b className="mt-1 block text-2xl">
-                  {won(summary.allInstallationCost)}
+                  {won(summary.allInstallationCost - promotionRevenue)}
                 </b>
-                <small className="mt-2 block text-slate-500">이 중 직접 입력분 {won(summary.directInstallationCost)}</small>
-                <small className="block text-slate-500">선택 기간 원가 {won(summary.installationCost)}</small>
+                {showPromotionRevenue ? (
+                  <InstallationCostBreakdown cost={summary.allInstallationCost} promotionRevenue={promotionRevenue} />
+                ) : (
+                  <>
+                    <small className="mt-2 block text-slate-500">이 중 직접 입력분 {won(summary.directInstallationCost)}</small>
+                    <small className="block text-slate-500">선택 기간 원가 {won(summary.installationCost)}</small>
+                  </>
+                )}
               </article>
             )}
           </section>
+        )}
+        {showPromotionRevenue && (
+          <PromotionRevenueField
+            key={JSON.stringify([merchantId, summary.merchant.promotionItems, summary.merchant.promotionRevenue])}
+            merchant={summary.merchant}
+            types={data.promotionTypes ?? []}
+            canEdit={data.access.role === "admin"}
+            onSaved={setData}
+          />
         )}
         {dealer?.penaltySettlementEnabled && <PenaltyTable rows={data.cancellationPenalties.filter(row => row.merchantId === merchantId)} merchants={data.merchants} start={range.start} end={range.end} />}
         {visibleTabs.length > 0 && (

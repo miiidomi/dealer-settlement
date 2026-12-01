@@ -2,6 +2,7 @@
 import { missingDirectCost } from "./installation-cost";
 import { LogoutButton } from "./session-guard";
 import { installationCostUnit } from "./asset-lifecycle";
+import { InstallationCostBreakdown } from "./installation-cost-breakdown";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
@@ -5296,16 +5297,7 @@ export default function SettlementApp() {
               )}
               <p className="mt-5 text-xl font-extrabold">{won(card.value)}</p>
               {card.key === "installationCost" && dealer?.promotionRevenueEnabled && (
-                <dl className="mt-1 text-xs text-slate-500">
-                  <div className="flex flex-wrap justify-between gap-x-[3px]">
-                    <dt>설치 원가</dt>
-                    <dd className="font-medium tabular-nums text-slate-600">{won(calculations.cost)}</dd>
-                  </div>
-                  <div className="flex flex-wrap justify-between gap-x-[3px]">
-                    <dt>프로모션 수익</dt>
-                    <dd className="font-medium tabular-nums text-slate-600">{won(calculations.promotionRevenue)}</dd>
-                  </div>
-                </dl>
+                <InstallationCostBreakdown cost={calculations.cost} promotionRevenue={calculations.promotionRevenue} />
               )}
               {showSettlementVat && card.vat !== undefined && (
                 <div className="mt-2 space-y-1 border-t border-current/10 pt-2 text-xs text-slate-500">
