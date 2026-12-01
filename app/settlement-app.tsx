@@ -6198,16 +6198,6 @@ export default function SettlementApp() {
                   </div>)}
                 </div>}
                 {dealer?.penaltySettlementEnabled && <div className="flex justify-between"><span className="text-slate-500">위약금 수익 / 딜러 배분액 (50%)</span><b>{won(calculations.penaltyRevenue)} / {won(calculations.penaltyDealerProfit)}</b></div>}
-                {calculations.promotionRevenue > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex justify-between"><span>프로모션 수익</span><b>{won(calculations.promotionRevenue)}</b></div>
-                    {calculations.promotionSettlements.map((row) => (
-                      <p key={row.month} className="text-xs text-slate-500">
-                        {row.month} ({won(row.vanFee)} − ({won(row.productCost)} − {won(row.amount)})) × {row.rate}% = {won(row.settlement)}
-                      </p>
-                    ))}
-                  </div>
-                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">{profitSettlementLabel}</span>
                   <b className="text-emerald-700">
@@ -6217,11 +6207,21 @@ export default function SettlementApp() {
               </div>
               <div className="space-y-3 border-b py-5 text-sm">
                 {!hideReferenceMetrics && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">설치 원가</span>
-                    <b>{won(calculations.cost)}</b>
+                  <div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">설치 원가</span>
+                      <b>{won(calculations.cost - calculations.promotionRevenue)}</b>
+                    </div>
+                    {dealer?.promotionRevenueEnabled && (
+                      <InstallationCostBreakdown cost={calculations.cost} promotionRevenue={calculations.promotionRevenue} costLabel="기기 설치 원가" />
+                    )}
                   </div>
                 )}
+                {calculations.promotionSettlements.map((row) => (
+                  <p key={row.month} className="text-xs text-slate-500">
+                    {row.month} ({won(row.vanFee)} − ({won(row.productCost)} − {won(row.amount)})) × {row.rate}% = {won(row.settlement)}
+                  </p>
+                ))}
                 <div className="flex justify-between">
                   <span className="text-slate-500">{costSettlementLabel}</span>
                   <b className="text-orange-700">

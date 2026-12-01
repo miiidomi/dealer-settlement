@@ -99,10 +99,11 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
     lines: lines.sort((a,b) => a.key.localeCompare(b.key)) };
 }
 
-/** Excludes timestamps and display labels. Stable across row/query order changes. */
+/** Compares calculation inputs and amounts, independent of display subtotals. */
 export function settlementCalculationKey(snapshot: SettlementSnapshot) {
   return JSON.stringify({ dealerId: snapshot.dealerId, month: snapshot.month,
-    totals: Object.keys(SETTLEMENT_METRICS).map(key => snapshot.totals[key as MetricKey]),
+    totals: Object.keys(SETTLEMENT_METRICS).filter(key => key !== "revenue")
+      .map(key => snapshot.totals[key as MetricKey]),
     lines: snapshot.lines.map(row => ({ key: row.key,
       fields: Object.keys(row.fields).sort().map(key => [key, row.fields[key]]) }))
       .sort((a,b) => a.key.localeCompare(b.key)) });

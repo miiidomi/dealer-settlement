@@ -128,14 +128,18 @@ test('registered promotions apply the requested VAN and cost formula once, in th
   const {data}=await post({action:'saveMerchantPromotionRevenue',merchantId:1,promotionRevenue:10000});
   const applied=monthly(data);
   assert.equal(applied.promotionRevenue,10000);
+  assert.equal(applied.revenue,300000);
   assert.equal(applied.promotionSettlements[0].settlement,80000);
   assert.equal(applied.settlementSupply,130000);
   assert.equal(applied.finalSettlement,143000);
   assert.equal(applied.vanFixedAfterVat,0);
   assert.equal(monthly(data,'2026-10').promotionRevenue,0);
   assert.equal(monthly(data,'2026-09','2026-10').promotionRevenue,10000);
-  assert.equal(capture(data,1,'2026-09','').lines.find(row=>row.key==='promotion:1').fields['프로모션 수익'],10000);
-  assert.ok(!capture(data,1,'2026-09','').lines.some(row=>row.key==='promotion:2'));
+  const current=capture(data,1,'2026-09','2026-09-28T00:00:00Z');
+  assert.equal(current.lines.find(row=>row.key==='promotion:1').fields['프로모션 수익'],10000);
+  assert.ok(!current.lines.some(row=>row.key==='promotion:2'));
+  const prior={...current,totals:{...current.totals,revenue:310000}};
+  assert.equal(check({paid:true,paidSnapshot:JSON.stringify(prior)},current).state,'unchanged');
 });
 test('merchant promotion types preserve legacy amounts and update one aggregate atomically',async()=>{
   fixture();

@@ -206,7 +206,7 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
       const promotionByMonth = new Map(promotionSettlements.map((row) => [row.month, row]));
       const penalty = penaltySummary(data.cancellationPenalties.filter(row => merchantIds.has(row.merchantId) && row.dealerId === dealerId), selectedDealer?.penaltySettlementEnabled === true, start, end);
       const revenue =
-        paymentRevenue + purchaseRevenue + totalInstallmentRevenue + vanFeeRevenue + penalty.revenue + promotionRevenue;
+        paymentRevenue + purchaseRevenue + totalInstallmentRevenue + vanFeeRevenue + penalty.revenue;
       const dealerCost = rangeInstallations.reduce((sum, item) => {
         if (promotionByMonth.has(item.contractInstallAt?.slice(0, 7) ?? "")) return sum;
         if (usesFlatCommission)
