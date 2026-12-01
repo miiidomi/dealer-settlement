@@ -75,6 +75,17 @@ test('unallocated past installments are visible as payment transition changes wi
   assert.ok(warnings.some(x=>x.code==='payment_transition_changes_total'&&x.impact===55000));assert.equal(JSON.stringify(data),before);
   assert.ok(explanationRows(data,1,month,month,testEnv()).some(x=>String(x.why).includes('과거 설치')));
 });
+test('MCP uses the enabled merchant promotion in the site total and its merchant-level explanation',()=>{
+  const data=fixture();
+  Object.assign(data.dealers[0],camelRow({promotion_revenue_enabled:1}));
+  Object.assign(data.merchants[0],camelRow({promotion_revenue:10000}));
+  const env=testEnv();
+  const result=settlementSummary(data,1,month,month,env);
+  assert.equal(result.totals.promotionRevenue,10000);
+  assert.equal(result.totals.finalSettlement,33000);
+  assert.equal(result.totals.finalSettlement,createSettlementCalculator(data,1).metricsFor(month,month).finalSettlement);
+  assert.equal(explanationRows(data,1,month,month,env,1).find(row=>row.key==='promotion:1').fields['프로모션 수익'],10000);
+});
 test('period VAT rounding differences are disclosed with the exact impact',()=>{
   const data=fixture();data.installations=[];data.rules[0].profitShareRate=100;
   data.payments=[{...data.payments[0],supplyAmount:5,paymentDate:'2026-08-01'},{...data.payments[0],id:2,supplyAmount:5,paymentDate:'2026-09-01'}];

@@ -28,6 +28,7 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
   const metrics = calculator.metricsFor(month, month);
   const merchants = new Map(data.merchants.map(row => [row.id, row]));
   const products = new Map(data.products.map(row => [row.id, row]));
+  const promotion = metrics.promotionSettlements[0];
   const lines: SettlementSnapshotLine[] = [];
   const installationIds = new Set(metrics.rangeInstallations.map(row => row.id));
   const applicable = data.installations.filter(row => installationIds.has(row.id) ||
@@ -44,7 +45,7 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
         "제품 ID": row.productId, "설치일": row.contractInstallAt, "거래유형": row.transactionClassification,
         ...(currentInstallation ? { "제품 상태": row.condition, "수량": row.quantity,
           "단위 원가": installationCostUnit(row), "제품 원가 합계": row.quantity * installationCostUnit(row),
-          "원가 분담율": flat ? (row.transactionClassification === "구매" ? 100 : 0) : (rule?.costShareRate ?? 0),
+          "원가 분담율": promotion?.rate ?? (flat ? (row.transactionClassification === "구매" ? 100 : 0) : (rule?.costShareRate ?? 0)),
           "수당": flat && !["구매", "할부구매", "무상"].includes(row.transactionClassification ?? "")
             ? (commission?.commissionAmount ?? 0) * row.quantity : 0 } : {}),
         ...(row.transactionClassification === "할부구매" ? {
@@ -63,7 +64,7 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
     const rule = calculator.ruleFor(row.settlementMonth);
     lines.push({ key: `van:${row.id}`, merchantName: "딜러 공통",
       label: `VAN피 · ${row.vanCompany}`, fields: { "VAN피": row.vanFee,
-        ...(rule?.vanShareRate != null ? { "정산 방식": vanRuleLabel(rule) } : {
+        ...(promotion ? { "수익 배분율": promotion.rate } : rule?.vanShareRate != null ? { "정산 방식": vanRuleLabel(rule) } : {
           "수익 배분율": calculator.selectedDealer?.flatCommissionEnabled ? 0 : (rule?.profitShareRate ?? 0) }) } });
   }
   for (const row of metrics.vanPayouts.filter(row => row.configured)) lines.push({
@@ -76,6 +77,17 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
       "쉐어 대상금액": row.sharedBase, "쉐어율": row.shareRate, "딜러 지급액": row.payout,
       "대상 실적": row.sourceRows.map(source => `${source.id}:${source.settlementMonth}:${source.vanFee}`).sort().join(",") },
   });
+  if (promotion) {
+    for (const entry of promotion.entries) lines.push({
+      key: `promotion:${entry.merchantId}`, merchantName: merchants.get(entry.merchantId)?.name ?? "-",
+      label: "프로모션 수익", fields: { "프로모션 수익": entry.amount, "귀속월": month },
+    });
+    lines.push({
+      key: `promotionSettlement:${month}`, merchantName: "딜러 공통", label: "프로모션 수익 적용 정산",
+      fields: { "VAN피": promotion.vanFee, "제품 원가": promotion.productCost, "프로모션 수익": promotion.amount,
+        "수익 배분율": promotion.rate, "배분 적용액": promotion.settlement },
+    });
+  }
   for (const row of metrics.rangeAdvances) lines.push({ key: `advance:${row.id}`, merchantName: "딜러 공통",
     label: "선지급", fields: { "선지급": row.amount, "정산월": row.settlementMonth } });
   for (const row of metrics.rangePenalties) lines.push({ key: `penalty:${row.salesforceCaseId}`,

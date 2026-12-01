@@ -169,6 +169,73 @@ async function post(body: Record<string, unknown>) {
   return result as DashboardData;
 }
 
+function PromotionRevenueField({
+  merchantId,
+  amount,
+  installDate,
+  canEdit,
+  onSaved,
+}: {
+  merchantId: number;
+  amount: number | null;
+  installDate: string;
+  canEdit: boolean;
+  onSaved: (data: DashboardData) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = String(new FormData(event.currentTarget).get("promotionRevenue") ?? "").trim();
+    setBusy(true);
+    try {
+      const result = await post({
+        action: "saveMerchantPromotionRevenue",
+        merchantId,
+        promotionRevenue: value === "" ? null : Number(value),
+      });
+      onSaved(result);
+      toast.success(value === "" ? "프로모션 수익 입력을 지웠습니다." : "프로모션 수익을 저장했습니다.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "프로모션 수익을 저장하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-white px-5 py-4">
+      <div>
+        <h2 className="text-sm font-semibold">프로모션 수익</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          {installDate ? `설치월 ${installDate.slice(0, 7)} 정산에 1회 반영` : "설치일 등록 후 정산에 반영"}
+        </p>
+      </div>
+      {canEdit ? (
+        <form onSubmit={save} className="flex flex-wrap items-center gap-2">
+          <Input
+            key={amount ?? "empty"}
+            name="promotionRevenue"
+            aria-label="프로모션 수익 (원)"
+            type="number"
+            min={0}
+            max={Number.MAX_SAFE_INTEGER}
+            step={1}
+            placeholder="미등록"
+            defaultValue={amount ?? ""}
+            disabled={busy}
+            className="w-36"
+          />
+          <span className="text-sm">원</span>
+          <Button type="submit" size="sm" disabled={busy}>{busy ? "저장 중…" : "저장"}</Button>
+        </form>
+      ) : (
+        <p className="text-sm font-semibold">{amount === null ? "미등록" : won(amount)}</p>
+      )}
+    </section>
+  );
+}
+
 function DeleteConfirmButton({
   title,
   description,
@@ -1198,6 +1265,15 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
             )}
           </div>
         </section>
+        {dealer?.promotionRevenueEnabled === true && (
+          <PromotionRevenueField
+            merchantId={merchantId}
+            amount={summary.merchant.promotionRevenue ?? null}
+            installDate={summary.merchant.installDate}
+            canEdit={data.access.role === "admin"}
+            onSaved={setData}
+          />
+        )}
         {[
           "expectedSummary",
           "paidSummary",

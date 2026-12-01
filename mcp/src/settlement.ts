@@ -49,10 +49,15 @@ export function settlementSummary(data: DashboardData, dealerId: number, start: 
     period:{startMonth:start,endMonth:end,paymentBasis:"납입일",installationBasis:"설치일",penaltyBasis:"위약금 입금일"},
     totals:{paymentRevenue:m.paymentRevenue,purchaseRevenue:m.purchaseRevenue,installmentRevenue:m.installmentRevenue,
       vanFeeRevenue:m.vanFeeRevenue,vanDealerPayout:m.dealerProfitFromVanFees,penaltyRevenue:m.penaltyRevenue,revenue:m.revenue,dealerProfit:m.dealerProfit,
+      ...(m.promotionRevenue > 0 ? {promotionRevenue:m.promotionRevenue,promotionDealerPayout:m.dealerProfitFromPromotionRevenue} : {}),
       dealerCost:m.dealerCost,settlementSupply:m.settlementSupply,settlementVat:m.settlementVat,
       settlementWithVat:m.settlementWithVat,vanFixedAfterVat:m.vanFixedAfterVat,advance:m.advance,finalSettlement:m.finalSettlement},
     vanPayouts:m.vanPayouts.map(({sourceRows,...row})=>({...row,sourceRecordIds:sourceRows.map(source=>source.id)})),
     calculationSteps:[
+      ...m.promotionSettlements.map(row=>({
+        formula:"(VAN피 − (제품원가 − 프로모션 수익)) × 기존 수익 배분률",
+        values:`${row.month} (${money(row.vanFee)} − (${money(row.productCost)} − ${money(row.amount)})) × ${row.rate}% = ${money(row.settlement)}`,
+      })),
       {formula:"정산 공급가액 = 딜러 수익 − 딜러 원가",values:`${money(m.dealerProfit)} − ${money(m.dealerCost)} = ${money(m.settlementSupply)}`},
       ...(m.settlementVatEnabled ? [{formula:"정산 VAT = 정산 공급가액 × 10%, 반올림",values:money(m.settlementVat)}] : []),
       {formula:`최종 정산액 = 정산 공급가액${vatFormula} + VAN피 정액(부가세 미가산) − 선지급`,values:`${money(m.settlementSupply)}${vatAmount} + ${money(m.vanFixedAfterVat)} − ${money(m.advance)} = ${money(m.finalSettlement)}`},
@@ -64,7 +69,7 @@ export function settlementSummary(data: DashboardData, dealerId: number, start: 
       penaltySettlement:dealer.penaltySettlementEnabled,advance:dealer.advanceEnabled,settlementVat:m.settlementVatEnabled},
     counts:{merchants:calc.dealerMerchants.length,payments:m.rangePayments.length,installations:m.rangeInstallations.length,
       vanRecords:m.rangeVanSettlements.length,penalties:m.rangePenalties.length},
-    calcWarnings:calculationWarnings(data,dealerId,start,end),dataStatus:!calc.dealerMerchants.length?"no_merchant_data":m.rangePayments.length||m.rangeInstallations.length||m.rangeVanSettlements.length||m.rangePenalties.length||m.rangeAdvances.length||m.settledCarryoverRevenue?"available":"no_period_activity",
+    calcWarnings:calculationWarnings(data,dealerId,start,end),dataStatus:!calc.dealerMerchants.length?"no_merchant_data":m.rangePayments.length||m.rangeInstallations.length||m.rangeVanSettlements.length||m.rangePenalties.length||m.rangeAdvances.length||m.settledCarryoverRevenue||m.promotionRevenue?"available":"no_period_activity",
     ...freshness(data),siteUrl:siteLink(env),
   };
 }
@@ -80,6 +85,7 @@ export function explanationRows(data: DashboardData,dealerId:number,start:string
       if (kind==="installation") id=data.installations.find(x=>x.id===Number(key))?.merchantId;
       if (kind==="payment") id=data.payments.find(x=>x.id===Number(key))?.merchantId;
       if (kind==="penalty") id=data.cancellationPenalties.find(x=>x.salesforceCaseId===key)?.merchantId;
+      if (kind==="promotion") id=Number(key);
       if (merchantId!==undefined && id!==merchantId) continue;
       const installation=kind==="installation"?data.installations.find(x=>x.id===Number(key)):undefined;
       const payment=kind==="payment"?data.payments.find(x=>x.id===Number(key)):undefined;

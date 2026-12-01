@@ -27,6 +27,17 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
     const usesFlatCommission =
       selectedDealer?.flatCommissionEnabled === true;
     const usesVanSettlement = selectedDealer?.vanSettlementEnabled !== false;
+    const promotionsByMonth = new Map<string, { merchantId: number; amount: number }[]>();
+    if (selectedDealer?.promotionRevenueEnabled) {
+      for (const merchant of dealerMerchants) {
+        const month = merchant.installDate.slice(0, 7);
+        const amount = merchant.promotionRevenue ?? 0;
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || amount <= 0) continue;
+        const entries = promotionsByMonth.get(month) ?? [];
+        entries.push({ merchantId: merchant.id, amount });
+        promotionsByMonth.set(month, entries);
+      }
+    }
     const ruleFor = (date: string) =>
       data.rules
         .filter(
@@ -175,10 +186,29 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         (sum, item) => sum + item.vanFee,
         0,
       );
+      const promotionSettlements = months.flatMap((month) => {
+        const entries = promotionsByMonth.get(month);
+        if (!entries) return [];
+        const amount = entries.reduce((sum, entry) => sum + entry.amount, 0);
+        const vanFee = rangeVanSettlements
+          .filter((row) => row.settlementMonth === month)
+          .reduce((sum, row) => sum + row.vanFee, 0);
+        const productCost = rangeInstallations
+          .filter((row) => row.contractInstallAt?.slice(0, 7) === month)
+          .reduce((sum, row) => sum + row.quantity * installationCostUnit(row), 0);
+        const rate = ruleFor(month)?.profitShareRate ?? 0;
+        const dealerProductCost = Math.round(productCost * rate / 100);
+        const vanPayout = Math.round(vanFee * rate / 100);
+        const settlement = Math.round((vanFee - (productCost - amount)) * rate / 100);
+        return [{ month, entries, amount, vanFee, productCost, rate, dealerProductCost, vanPayout, settlement }];
+      });
+      const promotionRevenue = promotionSettlements.reduce((sum, row) => sum + row.amount, 0);
+      const promotionByMonth = new Map(promotionSettlements.map((row) => [row.month, row]));
       const penalty = penaltySummary(data.cancellationPenalties.filter(row => merchantIds.has(row.merchantId) && row.dealerId === dealerId), selectedDealer?.penaltySettlementEnabled === true, start, end);
       const revenue =
-        paymentRevenue + purchaseRevenue + totalInstallmentRevenue + vanFeeRevenue + penalty.revenue;
+        paymentRevenue + purchaseRevenue + totalInstallmentRevenue + vanFeeRevenue + penalty.revenue + promotionRevenue;
       const dealerCost = rangeInstallations.reduce((sum, item) => {
+        if (promotionByMonth.has(item.contractInstallAt?.slice(0, 7) ?? "")) return sum;
         if (usesFlatCommission)
           return item.transactionClassification === "구매"
             ? sum + item.quantity * installationCostUnit(item)
@@ -195,7 +225,7 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
               100,
           )
         );
-      }, 0);
+      }, promotionSettlements.reduce((sum, row) => sum + row.dealerProductCost, 0));
       const flatCommissionRevenue = usesFlatCommission
         ? rangeInstallations
             .filter(
@@ -262,15 +292,22 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         }, 0);
       const vanPayouts = vanSettlementBreakdown(months,
         data.vanSettlements.filter(row => row.dealerId === dealerId),
-        ruleFor, usesVanSettlement, usesFlatCommission);
-      const dealerProfitFromVanFees = vanPayouts.reduce((sum, row) => sum + row.payout, 0);
+        ruleFor, usesVanSettlement, usesFlatCommission,
+        promotionsByMonth.has("2026-07") || promotionsByMonth.has("2026-08"),
+      ).filter((row) => !promotionByMonth.has(row.month));
+      const dealerProfitFromVanFees = vanPayouts.reduce((sum, row) => sum + row.payout, 0)
+        + promotionSettlements.reduce((sum, row) => sum + row.vanPayout, 0);
       const vanFixedAfterVat = vanPayouts.reduce((sum, row) => sum + row.fixedAfterVat, 0);
+      const dealerProfitFromPromotionRevenue = promotionSettlements.reduce(
+        (sum, row) => sum + row.settlement - row.vanPayout + row.dealerProductCost,
+        0,
+      );
       const dealerProfit =
         dealerProfitFromPayments +
         dealerProfitFromPurchases +
         dealerProfitFromInstallments +
         dealerProfitFromSettledCarryover +
-        dealerProfitFromVanFees - vanFixedAfterVat + penalty.dealerProfit;
+        dealerProfitFromVanFees - vanFixedAfterVat + penalty.dealerProfit + dealerProfitFromPromotionRevenue;
       const advance = rangeAdvances.reduce((sum, item) => sum + item.amount, 0);
       const settlementSupply = dealerProfit - dealerCost;
       const settlementVat = settlementVatEnabled ? Math.round(settlementSupply * 0.1) : 0;
@@ -301,6 +338,9 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         vanPayouts,
         dealerProfitFromVanFees,
         vanFixedAfterVat,
+        promotionRevenue,
+        promotionSettlements,
+        dealerProfitFromPromotionRevenue,
         flatCommissionRevenue,
         revenue,
         dealerCost,

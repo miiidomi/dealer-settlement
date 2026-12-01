@@ -2905,6 +2905,7 @@ function DealerDialog({
   const [settlementVatEnabled, setSettlementVatEnabled] = useState(
     data.dealers.find((row) => row.id === dealerId)?.settlementVatEnabled !== false,
   );
+  const [promotionRevenueEnabled, setPromotionRevenueEnabled] = useState(false);
   const [flatCommissionEnabled, setFlatCommissionEnabled] = useState(
     data.dealers.find((row) => row.id === dealerId)?.flatCommissionEnabled ??
       false,
@@ -2970,6 +2971,7 @@ function DealerDialog({
         dealerId,
         advanceEnabled,
         settlementVatEnabled,
+        promotionRevenueEnabled,
         flatCommissionEnabled,
         vanSettlementEnabled,
         penaltySettlementEnabled,
@@ -3005,6 +3007,7 @@ function DealerDialog({
         if (nextOpen) {
           setAdvanceEnabled(dealer?.advanceEnabled ?? false);
           setSettlementVatEnabled(dealer?.settlementVatEnabled !== false);
+          setPromotionRevenueEnabled(dealer?.promotionRevenueEnabled === true);
           setFlatCommissionEnabled(dealer?.flatCommissionEnabled ?? false);
           setVanSettlementEnabled(dealer?.vanSettlementEnabled ?? true);
           setPenaltySettlementEnabled(dealer?.penaltySettlementEnabled ?? false);
@@ -3135,6 +3138,16 @@ function DealerDialog({
             <span>
               <b className="block text-sm">정산 부가세 사용</b>
               <small className="text-slate-500">끄면 이 딜러의 정산에 VAT를 가산하지 않고 VAT 항목을 숨깁니다. 저장된 지급 기록은 그대로 보이며, 과거 월의 현재 계산액은 다시 계산됩니다.</small>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 rounded-xl border p-4">
+            <Checkbox
+              checked={promotionRevenueEnabled}
+              onCheckedChange={(value) => setPromotionRevenueEnabled(value === true)}
+            />
+            <span>
+              <b className="block text-sm">프로모션 수익 사용</b>
+              <small className="text-slate-500">등록된 가맹점의 프로모션 수익을 최초 설치월 정산에 반영합니다.</small>
             </span>
           </label>
           <label className="flex items-start gap-3 rounded-xl border p-4">
@@ -4612,6 +4625,10 @@ export default function SettlementApp() {
             (item.contractInstallAt || "").slice(0, 4),
           ),
         ),
+      ...(selectedDealer?.promotionRevenueEnabled
+        ? dealerMerchants.filter((row) => (row.promotionRevenue ?? 0) > 0 && row.installDate)
+            .map((row) => Number(row.installDate.slice(0, 4)))
+        : []),
       ...data.advancePayments
         .filter((item) => item.dealerId === dealerId)
         .map((item) => Number(item.settlementMonth.slice(0, 4))),
@@ -4637,7 +4654,8 @@ export default function SettlementApp() {
     // A merchant with only historical/active billing data but no product
     // installed in the selected period should not appear in this list.
     const settlementMerchantIds = new Set(
-      [...current.rangeInstallations, ...current.rangePenalties].map((item) => item.merchantId),
+      [...current.rangeInstallations, ...current.rangePenalties,
+        ...current.promotionSettlements.flatMap((row) => row.entries)].map((item) => item.merchantId),
     );
     const settlementMerchants = dealerMerchants.filter((merchant) =>
       settlementMerchantIds.has(merchant.id),
@@ -5802,6 +5820,10 @@ export default function SettlementApp() {
                       const dealerCostAmount = merchantInstallations.reduce(
                         (sum, item) => {
                           const itemCost = installationCostUnit(item) * item.quantity;
+                          const promotion = calculations.promotionSettlements.find(
+                            (row) => row.month === item.contractInstallAt?.slice(0, 7),
+                          );
+                          if (promotion) return sum + Math.round(itemCost * promotion.rate / 100);
                           if (dealer?.flatCommissionEnabled)
                             return item.transactionClassification === "구매"
                               ? sum + itemCost
@@ -6093,6 +6115,16 @@ export default function SettlementApp() {
                   </div>)}
                 </div>}
                 {dealer?.penaltySettlementEnabled && <div className="flex justify-between"><span className="text-slate-500">위약금 수익 / 딜러 배분액 (50%)</span><b>{won(calculations.penaltyRevenue)} / {won(calculations.penaltyDealerProfit)}</b></div>}
+                {calculations.promotionRevenue > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex justify-between"><span>프로모션 수익</span><b>{won(calculations.promotionRevenue)}</b></div>
+                    {calculations.promotionSettlements.map((row) => (
+                      <p key={row.month} className="text-xs text-slate-500">
+                        {row.month} ({won(row.vanFee)} − ({won(row.productCost)} − {won(row.amount)})) × {row.rate}% = {won(row.settlement)}
+                      </p>
+                    ))}
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">{profitSettlementLabel}</span>
                   <b className="text-emerald-700">

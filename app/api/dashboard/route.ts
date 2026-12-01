@@ -315,9 +315,12 @@ async function snapshot(access: AppAccess) {
       ? allDealers
       : allDealers.filter((row) => row.id === access.dealerId);
   const dealerIds = new Set(allowedDealers.map((row) => row.id));
-  const merchantRows = allMerchants.filter((row) =>
-    dealerIds.has(row.dealerId),
+  const promotionDealerIds = new Set(
+    allowedDealers.filter((row) => row.promotionRevenueEnabled).map((row) => row.id),
   );
+  const merchantRows = allMerchants
+    .filter((row) => dealerIds.has(row.dealerId))
+    .map((row) => promotionDealerIds.has(row.dealerId) ? row : { ...row, promotionRevenue: null });
   const merchantIds = new Set(merchantRows.map((row) => row.id));
   const merchantById = new Map(merchantRows.map((row) => [row.id, row]));
   const productById = new Map(productRows.map((row) => [row.id, row]));
@@ -1667,11 +1670,35 @@ export async function POST(request: Request) {
       await db
         .delete(vanSettlements)
         .where(inArray(vanSettlements.id, vanSettlementIds));
+    } else if (action === "saveMerchantPromotionRevenue") {
+      const merchantId = body.merchantId;
+      const amount = body.promotionRevenue;
+      if (typeof merchantId !== "number" || !Number.isSafeInteger(merchantId) || merchantId <= 0)
+        throw new AccessError(400, "가맹점을 다시 선택해주세요.");
+      if (amount !== null && (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0))
+        throw new AccessError(400, "프로모션 수익은 0 이상의 원 단위 금액으로 입력해주세요.");
+      const [updated] = await db.update(merchants)
+        .set({ promotionRevenue: amount })
+        .where(and(
+          eq(merchants.id, merchantId),
+          inArray(merchants.dealerId, db.select({ id: dealers.id }).from(dealers)
+            .where(eq(dealers.promotionRevenueEnabled, true))),
+        ))
+        .returning({ id: merchants.id });
+      if (!updated) {
+        const [merchant] = await db.select({ id: merchants.id }).from(merchants)
+          .where(eq(merchants.id, merchantId)).limit(1);
+        if (!merchant) throw new AccessError(404, "가맹점을 찾지 못했습니다.");
+        throw new AccessError(400, "이 딜러의 프로모션 수익 사용을 먼저 켜주세요.");
+      }
     } else if (action === "saveDealer") {
       assertAdmin(access);
       const settlementVatEnabled = body.settlementVatEnabled;
       if (settlementVatEnabled !== undefined && typeof settlementVatEnabled !== "boolean")
         return Response.json({ error: "정산 부가세 사용 여부를 확인해주세요." }, { status: 400 });
+      const promotionRevenueEnabled = body.promotionRevenueEnabled;
+      if (promotionRevenueEnabled !== undefined && typeof promotionRevenueEnabled !== "boolean")
+        return Response.json({ error: "프로모션 수익 사용 여부를 확인해주세요." }, { status: 400 });
       const dealerId = Number(body.dealerId || 0);
       const name = String(body.name ?? "").trim();
       const salesforceManagerValue =
@@ -1733,6 +1760,7 @@ export async function POST(request: Request) {
             penaltySettlementEnabled: body.penaltySettlementEnabled === true,
             advanceEnabled: body.advanceEnabled === true,
             settlementVatEnabled,
+            promotionRevenueEnabled,
             flatCommissionEnabled: body.flatCommissionEnabled === true,
             vanSettlementEnabled,
             settlementDirectionVisible:
@@ -1760,6 +1788,7 @@ export async function POST(request: Request) {
             penaltySettlementEnabled: body.penaltySettlementEnabled === true,
             advanceEnabled: body.advanceEnabled === true,
             settlementVatEnabled,
+            promotionRevenueEnabled,
             flatCommissionEnabled: body.flatCommissionEnabled === true,
             vanSettlementEnabled,
             settlementDirectionVisible:
