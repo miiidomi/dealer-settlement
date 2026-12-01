@@ -189,15 +189,16 @@ function PromotionRevenueField({
     ? JSON.parse(merchant.promotionItems) as MerchantPromotion[]
     : merchant.promotionRevenue == null ? [] : [{ typeId: 0, amount: merchant.promotionRevenue }];
   const [rows, setRows] = useState<Row[]>(() => saved.map((item, index) => ({
-    id: index, typeId: String(item.typeId), amount: String(item.amount),
+    id: index, typeId: String(item.typeId), amount: item.amount.toLocaleString("ko-KR"),
   })));
   const [nextId, setNextId] = useState(rows.length);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const names = new Map(types.map((type) => [type.id, type.name]));
-  const entryFor = (row: Row) => ({ typeId: Number(row.typeId), amount: Number(row.amount) });
-  const valid = rows.every((row) => row.typeId !== "" && /^\d+$/.test(row.amount) && Number.isSafeInteger(Number(row.amount)));
-  const total = rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const amountFor = (row: Row) => Number(row.amount.replaceAll(",", ""));
+  const entryFor = (row: Row) => ({ typeId: Number(row.typeId), amount: amountFor(row) });
+  const valid = rows.every((row) => row.typeId !== "" && /^\d+$/.test(row.amount.replaceAll(",", "")) && Number.isSafeInteger(amountFor(row)));
+  const total = rows.reduce((sum, row) => sum + (amountFor(row) || 0), 0);
   const changed = JSON.stringify(rows.map(entryFor)) !== JSON.stringify(saved) || !valid;
 
   function updateRow(id: number, values: Partial<Pick<Row, "typeId" | "amount">>) {
@@ -227,34 +228,29 @@ function PromotionRevenueField({
   }
 
   return (
-    <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <header className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-blue-50 via-white to-white px-5 py-4 sm:px-6">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-100 text-[#175cd3]"><Gift className="size-5" aria-hidden="true" /></span>
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">프로모션 수익</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              {merchant.installDate ? `${merchant.installDate.slice(0, 7)} 설치월 정산에 반영` : "설치일 등록 후 정산에 반영"}
-            </p>
-          </div>
+    <section className="mb-6 overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-blue-50 text-[#175cd3]"><Gift className="size-[15px]" aria-hidden="true" /></span>
+          <h2 className="text-sm font-bold text-slate-900">프로모션 수익</h2>
+          <p className="text-xs text-slate-500">
+            {merchant.installDate ? `${merchant.installDate.slice(0, 7)} 정산` : "설치일 등록 후 정산에 반영"}
+          </p>
         </div>
-        <div className="flex items-baseline gap-2 rounded-xl border border-blue-100 bg-white px-3.5 py-2">
-          <span className="text-sm font-medium text-slate-600">합계</span>
-          <strong className="text-lg font-semibold tabular-nums text-[#175cd3]">{Number.isSafeInteger(total) ? won(total) : "입력 범위 초과"}</strong>
+        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+          <span className="text-xs text-slate-600">합계</span>
+          <strong className="text-sm font-bold tabular-nums text-[#175cd3]">{Number.isSafeInteger(total) ? won(total) : "입력 범위 초과"}</strong>
         </div>
       </header>
       {canEdit ? (
-        <form onSubmit={save} className="border-t border-slate-100 px-5 py-4 sm:px-6">
+        <form onSubmit={save} className="px-3.5 pb-[11px]">
           {rows.length > 0 && (
-            <div className="mb-3 grid max-w-2xl gap-2">
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(6rem,9rem)_2.25rem] gap-2 px-1 text-sm font-medium text-slate-600 sm:gap-3">
-                <span>종류</span><span>금액 (원)</span>
-              </div>
+            <div className="mb-3 grid gap-2 sm:grid-cols-2">
               {rows.map((row, index) => (
-                <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_minmax(6rem,9rem)_2.25rem] items-center gap-2 sm:gap-3">
+                <div key={row.id} className="flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-xs">
                   <select
                     aria-label={`프로모션 종류 ${index + 1}`}
-                    className="h-9 min-w-0 rounded-lg border border-input bg-white px-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600"
+                    className="h-[30px] min-w-0 flex-1 rounded-md border border-input bg-white px-1.5 text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600"
                     value={row.typeId} disabled={busy} required
                     onChange={(event) => updateRow(row.id, { typeId: event.target.value })}
                   >
@@ -262,42 +258,55 @@ function PromotionRevenueField({
                     {row.typeId === "0" && <option value="0">기존 입력 금액</option>}
                     {types.map((type) => <option key={type.id} value={type.id} disabled={rows.some((other) => other.id !== row.id && other.typeId === String(type.id))}>{type.name}</option>)}
                   </select>
-                  <Input
-                    aria-label={`프로모션 금액 ${index + 1} (원)`}
-                    className="rounded-lg text-right tabular-nums"
-                    inputMode="numeric" pattern="[0-9]+" placeholder="0" required
-                    value={row.amount} disabled={busy || row.typeId === "0"}
-                    onChange={(event) => updateRow(row.id, { amount: event.target.value })}
-                  />
+                  <label className="flex h-[30px] w-[102px] shrink-0 items-center gap-[3px] rounded-md border border-input bg-white px-1.5 text-xs focus-within:ring-1 focus-within:ring-blue-600">
+                    <input
+                      aria-label={`프로모션 금액 ${index + 1} (원)`}
+                      className="w-full min-w-0 bg-transparent text-right tabular-nums outline-none"
+                      inputMode="numeric" pattern="[0-9,]+" placeholder="0" required
+                      value={row.amount}
+                      disabled={busy || row.typeId === "0"}
+                      onBlur={() => {
+                        if (/^\d+$/.test(row.amount.replaceAll(",", "")) && Number.isSafeInteger(amountFor(row)))
+                          updateRow(row.id, { amount: amountFor(row).toLocaleString("ko-KR") });
+                      }}
+                      onChange={(event) => updateRow(row.id, { amount: event.target.value })}
+                    />
+                    <span className="shrink-0 text-slate-500">원</span>
+                  </label>
                   <Button type="button" variant="ghost" size="icon-sm" aria-label={`프로모션 항목 ${index + 1} 삭제`} disabled={busy}
-                    className="text-slate-500 hover:bg-red-50 hover:text-red-700"
+                    className="size-7 shrink-0 text-slate-500 hover:bg-red-50 hover:text-red-700"
                     onClick={() => { setRows((current) => current.filter((item) => item.id !== row.id)); setError(""); }}>
-                    <Trash2 className="size-4" />
+                    <Trash2 className="size-3.5" />
                   </Button>
                 </div>
               ))}
             </div>
           )}
-          {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
+          {error && <p role="alert" className="mb-3 text-xs text-red-700">{error}</p>}
           <div className="flex flex-wrap items-center justify-between gap-3">
             {types.length === 0 ? (
-              <a href={`/?tab=promotions&dealerId=${merchant.dealerId}`} className="text-sm font-medium text-[#175cd3] hover:underline">프로모션 종류 등록</a>
+              <a href={`/?tab=promotions&dealerId=${merchant.dealerId}`} className="text-xs font-medium text-[#175cd3] hover:underline">프로모션 종류 등록</a>
             ) : (
-              <Button type="button" variant="outline" size="sm" className="rounded-lg border-blue-200 text-[#175cd3]"
+              <Button type="button" variant="outline" size="sm" className="h-7 rounded-[7px] border-blue-200 text-xs text-[#175cd3]"
                 disabled={busy || rows.length >= 50 || types.every((type) => rows.some((row) => row.typeId === String(type.id)))}
                 onClick={() => { setRows((current) => [...current, { id: nextId, typeId: "", amount: "" }]); setNextId(nextId + 1); }}>
-                <Plus className="size-4" /> 프로모션 추가
+                <Plus className="size-3" /> 프로모션 추가
               </Button>
             )}
-            <Button type="submit" size="sm" className="rounded-lg bg-[#175cd3] hover:bg-blue-700" disabled={busy || !changed || !valid || !Number.isSafeInteger(total)}>
+            <Button type="submit" size="sm" className="h-7 min-w-[54px] rounded-[7px] bg-[#175cd3] text-xs hover:bg-blue-700" disabled={busy || !changed || !valid || !Number.isSafeInteger(total)}>
               {busy ? "저장 중…" : "저장"}
             </Button>
           </div>
         </form>
       ) : saved.length > 0 && (
-        <ul className="divide-y divide-slate-100 border-t border-slate-100 px-5 sm:px-6">
-          {saved.map((item) => <li key={item.typeId} className="flex justify-between gap-4 py-3 text-sm"><span>{names.get(item.typeId) ?? "기존 입력 금액"}</span><strong className="tabular-nums">{won(item.amount)}</strong></li>)}
-        </ul>
+        <dl className="grid grid-cols-2 gap-2 px-3.5 pb-[11px] text-xs">
+          {saved.map((item) => (
+            <div key={item.typeId} className="flex flex-wrap justify-between gap-x-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+              <dt className="min-w-0 break-words text-slate-600">{names.get(item.typeId) ?? "기존 입력 금액"}</dt>
+              <dd className="font-semibold tabular-nums">{won(item.amount)}</dd>
+            </div>
+          ))}
+        </dl>
       )}
     </section>
   );

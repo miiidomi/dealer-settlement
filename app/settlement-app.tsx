@@ -5296,14 +5296,14 @@ export default function SettlementApp() {
               )}
               <p className="mt-5 text-xl font-extrabold">{won(card.value)}</p>
               {card.key === "installationCost" && dealer?.promotionRevenueEnabled && (
-                <dl className="mt-3 space-y-1.5 border-t border-slate-200 pt-2.5 text-sm">
-                  <div className="flex flex-wrap justify-between gap-x-2">
-                    <dt className="text-slate-600">설치 원가</dt>
-                    <dd className="font-semibold tabular-nums text-slate-800">{won(calculations.cost)}</dd>
+                <dl className="mt-1 text-xs text-slate-500">
+                  <div className="flex flex-wrap justify-between gap-x-[3px]">
+                    <dt>설치 원가</dt>
+                    <dd className="font-medium tabular-nums text-slate-600">{won(calculations.cost)}</dd>
                   </div>
-                  <div className="flex flex-wrap justify-between gap-x-2">
-                    <dt className="text-slate-600">프로모션 수익</dt>
-                    <dd className="font-semibold tabular-nums text-[#17654c]">{won(calculations.promotionRevenue)}</dd>
+                  <div className="flex flex-wrap justify-between gap-x-[3px]">
+                    <dt>프로모션 수익</dt>
+                    <dd className="font-medium tabular-nums text-slate-600">{won(calculations.promotionRevenue)}</dd>
                   </div>
                 </dl>
               )}
