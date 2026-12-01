@@ -227,6 +227,7 @@ export const merchants = sqliteTable(
       .references(() => dealers.id),
     installDate: text("install_date").notNull(),
     promotionRevenue: integer("promotion_revenue"),
+    promotionItems: text("promotion_items"),
     accountStatus: text("account_status"),
     salesforceId: text("salesforce_id"),
     lastSyncedAt: text("last_synced_at"),
@@ -236,6 +237,12 @@ export const merchants = sqliteTable(
     uniqueIndex("idx_merchants_salesforce_id").on(table.salesforceId),
   ],
 );
+
+export const promotionTypes = sqliteTable("promotion_types", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  nameKey: text("name_key").notNull().unique(),
+});
 
 export const installations = sqliteTable(
   "installations",

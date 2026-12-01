@@ -1,6 +1,6 @@
 import { resolveInstallationCost } from "../../installation-cost";
 import { installationIsFromAsset, manualAssetState } from "../../asset-lifecycle";
-import type { DashboardData } from "../../types";
+import type { DashboardData, MerchantPromotion } from "../../types";
 import { normalizeCmsBillingStart, normalizePayerNumber, ensurePayerSyncControlsSql, blockPayerSyncSql, paymentImportReason, paymentNaturalKey } from "../../payer-reconciliation";
 import { captureSettlementSnapshot, settlementCalculationKey, projectInstallmentSettlement, parseSettlementSnapshot } from "../../settlement-snapshot";
 import { env } from "cloudflare:workers";
@@ -24,6 +24,7 @@ import {
   payments,
   productCosts,
   products,
+  promotionTypes,
   vanSettlements,
 } from "../../../db/schema";
 import {
@@ -217,8 +218,9 @@ function selectedKeys<T extends string>(
   value: unknown,
   options: readonly { key: T }[],
   defaults: readonly T[],
+  preserveExisting = false,
 ) {
-  if (!Array.isArray(value)) return JSON.stringify(defaults);
+  if (!Array.isArray(value)) return preserveExisting ? undefined : JSON.stringify(defaults);
   const allowed = new Set(options.map((item) => item.key));
   const keys = value.filter(
     (item): item is T => typeof item === "string" && allowed.has(item as T),
@@ -252,6 +254,7 @@ async function snapshot(access: AppAccess) {
     dealerCategoryCostRows,
     dealerCommissionRuleRows,
     allMerchants,
+    promotionTypeRows,
     allInstallations,
     allBillings,
     allPayers,
@@ -279,6 +282,8 @@ async function snapshot(access: AppAccess) {
       .from(dealerCommissionRules)
       .orderBy(desc(dealerCommissionRules.effectiveFrom)),
     db.select().from(merchants).orderBy(desc(merchants.installDate)),
+    db.select({ id: promotionTypes.id, name: promotionTypes.name }).from(promotionTypes)
+      .orderBy(promotionTypes.name, promotionTypes.id),
     db.select().from(installations).orderBy(installations.id),
     db
       .select()
@@ -320,7 +325,7 @@ async function snapshot(access: AppAccess) {
   );
   const merchantRows = allMerchants
     .filter((row) => dealerIds.has(row.dealerId))
-    .map((row) => promotionDealerIds.has(row.dealerId) ? row : { ...row, promotionRevenue: null });
+    .map((row) => promotionDealerIds.has(row.dealerId) ? row : { ...row, promotionRevenue: null, promotionItems: null });
   const merchantIds = new Set(merchantRows.map((row) => row.id));
   const merchantById = new Map(merchantRows.map((row) => [row.id, row]));
   const productById = new Map(productRows.map((row) => [row.id, row]));
@@ -383,6 +388,7 @@ async function snapshot(access: AppAccess) {
       dealerIds.has(row.dealerId),
     ),
     merchants: merchantRows,
+    promotionTypes: access.role === "admin" || promotionDealerIds.size > 0 ? promotionTypeRows : [],
     installations: installationRows,
     billings: allBillings.filter((row) => merchantIds.has(row.merchantId)),
     payerAccounts: normalizedPayers.filter((row) =>
@@ -1670,6 +1676,62 @@ export async function POST(request: Request) {
       await db
         .delete(vanSettlements)
         .where(inArray(vanSettlements.id, vanSettlementIds));
+    } else if (action === "createPromotionType") {
+      const name = typeof body.name === "string" ? body.name.normalize("NFC").trim().replace(/\s+/g, " ") : "";
+      if (!name || name.length > 80) throw new AccessError(400, "프로모션 종류 이름을 1~80자로 입력해주세요.");
+      const [created] = await db.insert(promotionTypes).values({ name, nameKey: name.toLowerCase() })
+        .onConflictDoNothing({ target: promotionTypes.nameKey }).returning({ id: promotionTypes.id });
+      if (!created) throw new AccessError(409, "같은 이름의 프로모션 종류가 이미 등록되어 있습니다.");
+    } else if (action === "saveMerchantPromotionItems") {
+      const { merchantId, promotionItems, expectedItems, expectedTotal } = body;
+      if (typeof merchantId !== "number" || !Number.isSafeInteger(merchantId) || merchantId <= 0)
+        throw new AccessError(400, "가맹점을 다시 선택해주세요.");
+      if (!Array.isArray(promotionItems) || promotionItems.length > 50 ||
+          (expectedItems !== null && (typeof expectedItems !== "string" || expectedItems.length > 6000)) ||
+          (expectedTotal !== null && (typeof expectedTotal !== "number" || !Number.isSafeInteger(expectedTotal) || expectedTotal < 0)))
+        throw new AccessError(400, "프로모션 입력값을 확인해주세요.");
+      const typeIds = new Set<number>();
+      let total = 0;
+      const items: MerchantPromotion[] = promotionItems.map((item) => {
+        if (!item || typeof item !== "object" ||
+            !Number.isSafeInteger(item.typeId) || item.typeId < 0 ||
+            !Number.isSafeInteger(item.amount) || item.amount < 0)
+          throw new AccessError(400, "프로모션 종류와 0 이상의 원 단위 금액을 입력해주세요.");
+        if (typeIds.has(item.typeId)) throw new AccessError(400, "같은 프로모션 종류는 한 번만 선택해주세요.");
+        typeIds.add(item.typeId);
+        total += item.amount;
+        return { typeId: item.typeId as number, amount: item.amount as number };
+      });
+      if (!Number.isSafeInteger(total)) throw new AccessError(400, "프로모션 수익 합계가 입력 범위를 초과했습니다.");
+      if (typeIds.delete(0)) {
+        let legacyAmount = expectedTotal;
+        if (expectedItems !== null) {
+          try {
+            const previous = JSON.parse(expectedItems) as MerchantPromotion[];
+            legacyAmount = previous.find((item) => item.typeId === 0)?.amount ?? null;
+          } catch {
+            throw new AccessError(400, "이전 프로모션 내역을 확인할 수 없습니다. 새로고침 후 다시 입력해주세요.");
+          }
+        }
+        if (legacyAmount == null || items.find((item) => item.typeId === 0)?.amount !== legacyAmount)
+          throw new AccessError(400, "기존 프로모션 금액을 수정하려면 등록된 종류를 선택해주세요.");
+      }
+      if (typeIds.size > 0) {
+        const known = await db.select({ id: promotionTypes.id }).from(promotionTypes)
+          .where(inArray(promotionTypes.id, [...typeIds]));
+        if (known.length !== typeIds.size) throw new AccessError(400, "등록된 프로모션 종류를 선택해주세요.");
+      }
+      const [updated] = await db.update(merchants)
+        .set({ promotionItems: JSON.stringify(items), promotionRevenue: items.length ? total : null })
+        .where(and(
+          eq(merchants.id, merchantId),
+          inArray(merchants.dealerId, db.select({ id: dealers.id }).from(dealers)
+            .where(eq(dealers.promotionRevenueEnabled, true))),
+          sql`${merchants.promotionItems} IS ${expectedItems}`,
+          sql`${merchants.promotionRevenue} IS ${expectedTotal}`,
+        ))
+        .returning({ id: merchants.id });
+      if (!updated) throw new AccessError(409, "저장된 내역이나 딜러 설정이 변경되었습니다. 새로고침 후 다시 입력해주세요.");
     } else if (action === "saveMerchantPromotionRevenue") {
       const merchantId = body.merchantId;
       const amount = body.promotionRevenue;
@@ -1681,14 +1743,16 @@ export async function POST(request: Request) {
         .set({ promotionRevenue: amount })
         .where(and(
           eq(merchants.id, merchantId),
+          sql`${merchants.promotionItems} IS NULL`,
           inArray(merchants.dealerId, db.select({ id: dealers.id }).from(dealers)
             .where(eq(dealers.promotionRevenueEnabled, true))),
         ))
         .returning({ id: merchants.id });
       if (!updated) {
-        const [merchant] = await db.select({ id: merchants.id }).from(merchants)
+        const [merchant] = await db.select({ id: merchants.id, promotionItems: merchants.promotionItems }).from(merchants)
           .where(eq(merchants.id, merchantId)).limit(1);
         if (!merchant) throw new AccessError(404, "가맹점을 찾지 못했습니다.");
+        if (merchant.promotionItems !== null) throw new AccessError(409, "가맹점 상세를 새로고침한 뒤 종류별로 입력해주세요.");
         throw new AccessError(400, "이 딜러의 프로모션 수익 사용을 먼저 켜주세요.");
       }
     } else if (action === "saveDealer") {
@@ -1700,6 +1764,7 @@ export async function POST(request: Request) {
       if (promotionRevenueEnabled !== undefined && typeof promotionRevenueEnabled !== "boolean")
         return Response.json({ error: "프로모션 수익 사용 여부를 확인해주세요." }, { status: 400 });
       const dealerId = Number(body.dealerId || 0);
+      const preserveVisibility = dealerId > 0;
       const name = String(body.name ?? "").trim();
       const salesforceManagerValue =
         String(body.salesforceManagerValue ?? "").trim() || name;
@@ -1715,36 +1780,43 @@ export async function POST(request: Request) {
         body.settlementListColumns,
         SETTLEMENT_LIST_COLUMNS,
         DEFAULT_SETTLEMENT_LIST_COLUMNS,
+        preserveVisibility,
       );
       const mainSummaryCards = selectedKeys(
         body.mainSummaryCards,
         MAIN_SUMMARY_CARDS,
         DEFAULT_MAIN_SUMMARY_CARDS,
+        preserveVisibility,
       );
       const merchantListColumns = selectedKeys(
         body.merchantListColumns,
         MERCHANT_LIST_COLUMNS,
         DEFAULT_MERCHANT_LIST_COLUMNS,
+        preserveVisibility,
       );
       const merchantDetailFields = selectedKeys(
         body.merchantDetailFields,
         MERCHANT_DETAIL_FIELDS,
         DEFAULT_MERCHANT_DETAIL_FIELDS,
+        preserveVisibility,
       );
       const merchantDetailBillingColumns = selectedKeys(
         body.merchantDetailBillingColumns,
         MERCHANT_DETAIL_BILLING_COLUMNS,
         DEFAULT_MERCHANT_DETAIL_BILLING_COLUMNS,
+        preserveVisibility,
       );
       const merchantDetailPayerColumns = selectedKeys(
         body.merchantDetailPayerColumns,
         MERCHANT_DETAIL_PAYER_COLUMNS,
         DEFAULT_MERCHANT_DETAIL_PAYER_COLUMNS,
+        preserveVisibility,
       );
       const merchantDetailInstallationColumns = selectedKeys(
         body.merchantDetailInstallationColumns,
         MERCHANT_DETAIL_INSTALLATION_COLUMNS,
         DEFAULT_MERCHANT_DETAIL_INSTALLATION_COLUMNS,
+        preserveVisibility,
       );
       if (!name)
         return Response.json(

@@ -12,6 +12,7 @@ import {
   CircleDollarSign,
   Plus,
   ReceiptText,
+  Gift,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -70,6 +71,9 @@ import {
   MerchantDetailInstallationColumnKey,
   MerchantDetailPayerColumnKey,
   PayerAccount,
+  Merchant,
+  MerchantPromotion,
+  PromotionType,
   merchantDetailBillingColumnsFor,
   merchantDetailFieldsFor,
   merchantDetailInstallationColumnsFor,
@@ -170,67 +174,130 @@ async function post(body: Record<string, unknown>) {
 }
 
 function PromotionRevenueField({
-  merchantId,
-  amount,
-  installDate,
+  merchant,
+  types,
   canEdit,
   onSaved,
 }: {
-  merchantId: number;
-  amount: number | null;
-  installDate: string;
+  merchant: Merchant;
+  types: PromotionType[];
   canEdit: boolean;
   onSaved: (data: DashboardData) => void;
 }) {
+  type Row = { id: number; typeId: string; amount: string };
+  const saved = merchant.promotionItems != null
+    ? JSON.parse(merchant.promotionItems) as MerchantPromotion[]
+    : merchant.promotionRevenue == null ? [] : [{ typeId: 0, amount: merchant.promotionRevenue }];
+  const [rows, setRows] = useState<Row[]>(() => saved.map((item, index) => ({
+    id: index, typeId: String(item.typeId), amount: String(item.amount),
+  })));
+  const [nextId, setNextId] = useState(rows.length);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const names = new Map(types.map((type) => [type.id, type.name]));
+  const entryFor = (row: Row) => ({ typeId: Number(row.typeId), amount: Number(row.amount) });
+  const valid = rows.every((row) => row.typeId !== "" && /^\d+$/.test(row.amount) && Number.isSafeInteger(Number(row.amount)));
+  const total = rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const changed = JSON.stringify(rows.map(entryFor)) !== JSON.stringify(saved) || !valid;
+
+  function updateRow(id: number, values: Partial<Pick<Row, "typeId" | "amount">>) {
+    setError("");
+    setRows((current) => current.map((row) => row.id === id ? { ...row, ...values } : row));
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const value = String(new FormData(event.currentTarget).get("promotionRevenue") ?? "").trim();
+    if (!valid || !Number.isSafeInteger(total) || busy) return;
     setBusy(true);
+    setError("");
     try {
-      const result = await post({
-        action: "saveMerchantPromotionRevenue",
-        merchantId,
-        promotionRevenue: value === "" ? null : Number(value),
-      });
-      onSaved(result);
-      toast.success(value === "" ? "프로모션 수익 입력을 지웠습니다." : "프로모션 수익을 저장했습니다.");
+      onSaved(await post({
+        action: "saveMerchantPromotionItems",
+        merchantId: merchant.id,
+        promotionItems: rows.map(entryFor),
+        expectedItems: merchant.promotionItems ?? null,
+        expectedTotal: merchant.promotionRevenue ?? null,
+      }));
+      toast.success("프로모션 수익을 저장했습니다.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "프로모션 수익을 저장하지 못했습니다.");
+      setError(error instanceof Error ? error.message : "프로모션 수익을 저장하지 못했습니다.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-white px-5 py-4">
-      <div>
-        <h2 className="text-sm font-semibold">프로모션 수익</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          {installDate ? `설치월 ${installDate.slice(0, 7)} 정산에 1회 반영` : "설치일 등록 후 정산에 반영"}
-        </p>
-      </div>
+    <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-blue-50 via-white to-white px-5 py-4 sm:px-6">
+        <div className="flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-100 text-[#175cd3]"><Gift className="size-5" aria-hidden="true" /></span>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">프로모션 수익</h2>
+            <p className="mt-0.5 text-sm text-slate-600">
+              {merchant.installDate ? `${merchant.installDate.slice(0, 7)} 설치월 정산에 반영` : "설치일 등록 후 정산에 반영"}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-baseline gap-2 rounded-xl border border-blue-100 bg-white px-3.5 py-2">
+          <span className="text-sm font-medium text-slate-600">합계</span>
+          <strong className="text-lg font-semibold tabular-nums text-[#175cd3]">{Number.isSafeInteger(total) ? won(total) : "입력 범위 초과"}</strong>
+        </div>
+      </header>
       {canEdit ? (
-        <form onSubmit={save} className="flex flex-wrap items-center gap-2">
-          <Input
-            key={amount ?? "empty"}
-            name="promotionRevenue"
-            aria-label="프로모션 수익 (원)"
-            type="number"
-            min={0}
-            max={Number.MAX_SAFE_INTEGER}
-            step={1}
-            placeholder="미등록"
-            defaultValue={amount ?? ""}
-            disabled={busy}
-            className="w-36"
-          />
-          <span className="text-sm">원</span>
-          <Button type="submit" size="sm" disabled={busy}>{busy ? "저장 중…" : "저장"}</Button>
+        <form onSubmit={save} className="border-t border-slate-100 px-5 py-4 sm:px-6">
+          {rows.length > 0 && (
+            <div className="mb-3 grid max-w-2xl gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(6rem,9rem)_2.25rem] gap-2 px-1 text-sm font-medium text-slate-600 sm:gap-3">
+                <span>종류</span><span>금액 (원)</span>
+              </div>
+              {rows.map((row, index) => (
+                <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_minmax(6rem,9rem)_2.25rem] items-center gap-2 sm:gap-3">
+                  <select
+                    aria-label={`프로모션 종류 ${index + 1}`}
+                    className="h-9 min-w-0 rounded-lg border border-input bg-white px-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600"
+                    value={row.typeId} disabled={busy} required
+                    onChange={(event) => updateRow(row.id, { typeId: event.target.value })}
+                  >
+                    <option value="" disabled>종류 선택</option>
+                    {row.typeId === "0" && <option value="0">기존 입력 금액</option>}
+                    {types.map((type) => <option key={type.id} value={type.id} disabled={rows.some((other) => other.id !== row.id && other.typeId === String(type.id))}>{type.name}</option>)}
+                  </select>
+                  <Input
+                    aria-label={`프로모션 금액 ${index + 1} (원)`}
+                    className="rounded-lg text-right tabular-nums"
+                    inputMode="numeric" pattern="[0-9]+" placeholder="0" required
+                    value={row.amount} disabled={busy || row.typeId === "0"}
+                    onChange={(event) => updateRow(row.id, { amount: event.target.value })}
+                  />
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={`프로모션 항목 ${index + 1} 삭제`} disabled={busy}
+                    className="text-slate-500 hover:bg-red-50 hover:text-red-700"
+                    onClick={() => { setRows((current) => current.filter((item) => item.id !== row.id)); setError(""); }}>
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {types.length === 0 ? (
+              <a href={`/?tab=promotions&dealerId=${merchant.dealerId}`} className="text-sm font-medium text-[#175cd3] hover:underline">프로모션 종류 등록</a>
+            ) : (
+              <Button type="button" variant="outline" size="sm" className="rounded-lg border-blue-200 text-[#175cd3]"
+                disabled={busy || rows.length >= 50 || types.every((type) => rows.some((row) => row.typeId === String(type.id)))}
+                onClick={() => { setRows((current) => [...current, { id: nextId, typeId: "", amount: "" }]); setNextId(nextId + 1); }}>
+                <Plus className="size-4" /> 프로모션 추가
+              </Button>
+            )}
+            <Button type="submit" size="sm" className="rounded-lg bg-[#175cd3] hover:bg-blue-700" disabled={busy || !changed || !valid || !Number.isSafeInteger(total)}>
+              {busy ? "저장 중…" : "저장"}
+            </Button>
+          </div>
         </form>
-      ) : (
-        <p className="text-sm font-semibold">{amount === null ? "미등록" : won(amount)}</p>
+      ) : saved.length > 0 && (
+        <ul className="divide-y divide-slate-100 border-t border-slate-100 px-5 sm:px-6">
+          {saved.map((item) => <li key={item.typeId} className="flex justify-between gap-4 py-3 text-sm"><span>{names.get(item.typeId) ?? "기존 입력 금액"}</span><strong className="tabular-nums">{won(item.amount)}</strong></li>)}
+        </ul>
       )}
     </section>
   );
@@ -1267,9 +1334,9 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
         </section>
         {dealer?.promotionRevenueEnabled === true && (
           <PromotionRevenueField
-            merchantId={merchantId}
-            amount={summary.merchant.promotionRevenue ?? null}
-            installDate={summary.merchant.installDate}
+            key={JSON.stringify([merchantId, summary.merchant.promotionItems, summary.merchant.promotionRevenue])}
+            merchant={summary.merchant}
+            types={data.promotionTypes ?? []}
             canEdit={data.access.role === "admin"}
             onSaved={setData}
           />
@@ -1612,17 +1679,21 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
                       <TableHead>명의변경</TableHead>
                       <TableHead>자산 상태</TableHead>
                       {hasInstallationColumn("fixing") && (
-                        <TableHead className="text-right">대금책정</TableHead>
+                        <>
+                          <TableHead className="text-right">대금책정</TableHead>
+                          <TableHead className="w-[120px] min-w-[120px] text-center">
+                            대금책정 입금
+                          </TableHead>
+                        </>
                       )}
-                      <TableHead className="w-[120px] min-w-[120px] text-center">
-                        대금책정 입금
-                      </TableHead>
                       {hasInstallationColumn("incentive") && (
-                        <TableHead className="text-right">영업수수료</TableHead>
+                        <>
+                          <TableHead className="text-right">영업수수료</TableHead>
+                          <TableHead className="w-[120px] min-w-[120px] text-center">
+                            영업수수료 입금
+                          </TableHead>
+                        </>
                       )}
-                      <TableHead className="w-[120px] min-w-[120px] text-center">
-                        영업수수료 입금
-                      </TableHead>
                       {data.access.role === "admin" ? (
                         <TableHead className="text-right"></TableHead>
                       ) : null}
@@ -1716,39 +1787,43 @@ export default function MerchantDetail({ merchantId }: { merchantId: number }) {
                         <TableCell className="text-center" title={installationIsFromAsset(item) ? "기존 자산 사용 · 원가 제외" : undefined}>{installationIsFromAsset(item) ? "Y" : "-"}</TableCell>
                         <TableCell className="whitespace-nowrap">{assetLifecycleLabel(item)}</TableCell>
                         {hasInstallationColumn("fixing") && (
-                          <TableCell className="text-right">
-                            {item.transactionClassification === "할부구매"
-                              ? won(item.fixing)
-                              : "-"}
-                          </TableCell>
+                          <>
+                            <TableCell className="text-right">
+                              {item.transactionClassification === "할부구매"
+                                ? won(item.fixing)
+                                : "-"}
+                            </TableCell>
+                            <TableCell className="w-[120px] min-w-[120px] text-center">
+                              {item.transactionClassification === "할부구매" ? (
+                                <PaymentStatus
+                                  status={item.fixingPaymentStatus}
+                                  date={item.fixingPaymentDate}
+                                />
+                              ) : (
+                                "-"
+                              )}
+                            </TableCell>
+                          </>
                         )}
-                        <TableCell className="w-[120px] min-w-[120px] text-center">
-                          {item.transactionClassification === "할부구매" ? (
-                            <PaymentStatus
-                              status={item.fixingPaymentStatus}
-                              date={item.fixingPaymentDate}
-                            />
-                          ) : (
-                            "-"
-                          )}
-                        </TableCell>
                         {hasInstallationColumn("incentive") && (
-                          <TableCell className="text-right">
-                            {item.transactionClassification === "할부구매"
-                              ? won(item.incentive)
-                              : "-"}
-                          </TableCell>
+                          <>
+                            <TableCell className="text-right">
+                              {item.transactionClassification === "할부구매"
+                                ? won(item.incentive)
+                                : "-"}
+                            </TableCell>
+                            <TableCell className="w-[120px] min-w-[120px] text-center">
+                              {item.transactionClassification === "할부구매" ? (
+                                <PaymentStatus
+                                  status={item.incentivePaymentStatus}
+                                  date={item.incentivePaymentDate}
+                                />
+                              ) : (
+                                "-"
+                              )}
+                            </TableCell>
+                          </>
                         )}
-                        <TableCell className="w-[120px] min-w-[120px] text-center">
-                          {item.transactionClassification === "할부구매" ? (
-                            <PaymentStatus
-                              status={item.incentivePaymentStatus}
-                              date={item.incentivePaymentDate}
-                            />
-                          ) : (
-                            "-"
-                          )}
-                        </TableCell>
                         {data.access.role === "admin" ? (
                           <TableCell className="whitespace-nowrap text-right">
                             <InstallationAssetStateDialog installation={item} onSaved={setData} />
