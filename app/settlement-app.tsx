@@ -5234,8 +5234,8 @@ export default function SettlementApp() {
               label: dealer?.flatCommissionEnabled
                 ? "설치 원가(참고)"
                 : "설치 원가",
-              value: calculations.cost,
-              note: "모델·상태·설치일 원가",
+              value: calculations.cost - calculations.promotionRevenue,
+              note: dealer?.promotionRevenueEnabled ? undefined : "모델·상태·설치일 원가",
               icon: Boxes,
               tone: "cyan",
             },
@@ -5295,6 +5295,18 @@ export default function SettlementApp() {
                 </p>
               )}
               <p className="mt-5 text-xl font-extrabold">{won(card.value)}</p>
+              {card.key === "installationCost" && dealer?.promotionRevenueEnabled && (
+                <dl className="mt-3 space-y-1.5 border-t border-slate-200 pt-2.5 text-sm">
+                  <div className="flex flex-wrap justify-between gap-x-2">
+                    <dt className="text-slate-600">설치 원가</dt>
+                    <dd className="font-semibold tabular-nums text-slate-800">{won(calculations.cost)}</dd>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-x-2">
+                    <dt className="text-slate-600">프로모션 수익</dt>
+                    <dd className="font-semibold tabular-nums text-[#17654c]">{won(calculations.promotionRevenue)}</dd>
+                  </div>
+                </dl>
+              )}
               {showSettlementVat && card.vat !== undefined && (
                 <div className="mt-2 space-y-1 border-t border-current/10 pt-2 text-xs text-slate-500">
                   <p>VAT {won(card.vat)}</p>
