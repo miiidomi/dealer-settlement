@@ -2,6 +2,7 @@
 import { missingDirectCost } from "./installation-cost";
 import { LogoutButton } from "./session-guard";
 import { installationCostUnit } from "./asset-lifecycle";
+import { InstallationCostBreakdown } from "./installation-cost-breakdown";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
@@ -19,6 +20,7 @@ import {
   CreditCard,
   Download,
   FileSpreadsheet,
+  Gift,
   Pencil,
   Plus,
   ReceiptText,
@@ -103,6 +105,7 @@ import {
   MERCHANT_DETAIL_PAYER_COLUMNS,
   MERCHANT_LIST_COLUMNS,
   MerchantListColumnKey,
+  MerchantDetailInstallationColumnKey,
   MAIN_SUMMARY_CARDS,
   MainSummaryCardKey,
   SETTLEMENT_LIST_COLUMNS,
@@ -2888,6 +2891,64 @@ function MemberDialog({
   );
 }
 
+function PromotionTypeSettings({ data, onSaved }: {
+  data: DashboardData;
+  onSaved: (data: DashboardData) => void;
+}) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const types = data.promotionTypes ?? [];
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      onSaved(await post({ action: "createPromotionType", name }));
+      setName("");
+      toast.success("프로모션 종류를 등록했습니다.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "프로모션 종류를 등록하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel max-w-3xl overflow-hidden">
+      <div className="flex items-center gap-3 border-b border-slate-100 bg-blue-50/60 px-6 py-5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-100 text-[#175cd3]"><Gift className="size-5" aria-hidden="true" /></span>
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">프로모션 종류</h2>
+          <p className="mt-0.5 text-sm text-slate-600">가맹점 상세에서 선택할 공통 목록입니다.</p>
+        </div>
+      </div>
+      <div className="space-y-5 px-6 py-5">
+        <form onSubmit={save}>
+          <Label htmlFor="promotion-type-name">종류 이름</Label>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Input id="promotion-type-name" className="min-w-40 flex-1 rounded-lg" maxLength={80}
+              required value={name} disabled={busy} onChange={(event) => { setName(event.target.value); setError(""); }} />
+            <Button className="rounded-lg bg-[#175cd3] hover:bg-blue-700" disabled={busy || !name.trim()}>
+              <Plus className="size-4" /> {busy ? "등록 중…" : "종류 등록"}
+            </Button>
+          </div>
+          {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+        </form>
+        {types.length > 0 ? (
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {types.map((type) => <li key={type.id} className="px-4 py-3 text-sm font-medium text-slate-800">{type.name}</li>)}
+          </ul>
+        ) : (
+          <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm text-slate-600">등록된 프로모션 종류가 없습니다.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function DealerDialog({
   data,
   onSaved,
@@ -2905,6 +2966,7 @@ function DealerDialog({
   const [settlementVatEnabled, setSettlementVatEnabled] = useState(
     data.dealers.find((row) => row.id === dealerId)?.settlementVatEnabled !== false,
   );
+  const [promotionRevenueEnabled, setPromotionRevenueEnabled] = useState(false);
   const [flatCommissionEnabled, setFlatCommissionEnabled] = useState(
     data.dealers.find((row) => row.id === dealerId)?.flatCommissionEnabled ??
       false,
@@ -2970,6 +3032,7 @@ function DealerDialog({
         dealerId,
         advanceEnabled,
         settlementVatEnabled,
+        promotionRevenueEnabled,
         flatCommissionEnabled,
         vanSettlementEnabled,
         penaltySettlementEnabled,
@@ -3005,6 +3068,7 @@ function DealerDialog({
         if (nextOpen) {
           setAdvanceEnabled(dealer?.advanceEnabled ?? false);
           setSettlementVatEnabled(dealer?.settlementVatEnabled !== false);
+          setPromotionRevenueEnabled(dealer?.promotionRevenueEnabled === true);
           setFlatCommissionEnabled(dealer?.flatCommissionEnabled ?? false);
           setVanSettlementEnabled(dealer?.vanSettlementEnabled ?? true);
           setPenaltySettlementEnabled(dealer?.penaltySettlementEnabled ?? false);
@@ -3135,6 +3199,16 @@ function DealerDialog({
             <span>
               <b className="block text-sm">정산 부가세 사용</b>
               <small className="text-slate-500">끄면 이 딜러의 정산에 VAT를 가산하지 않고 VAT 항목을 숨깁니다. 저장된 지급 기록은 그대로 보이며, 과거 월의 현재 계산액은 다시 계산됩니다.</small>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 rounded-xl border p-4">
+            <Checkbox
+              checked={promotionRevenueEnabled}
+              onCheckedChange={(value) => setPromotionRevenueEnabled(value === true)}
+            />
+            <span>
+              <b className="block text-sm">프로모션 수익 사용</b>
+              <small className="text-slate-500">등록된 가맹점의 프로모션 수익을 최초 설치월 정산에 반영합니다.</small>
             </span>
           </label>
           <label className="flex items-start gap-3 rounded-xl border p-4">
@@ -4363,9 +4437,13 @@ function InstallmentPendingDialog({
   open,
   onOpenChange,
   rows,
+  productColumns,
+  showBusinessNumber,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  productColumns: MerchantDetailInstallationColumnKey[];
+  showBusinessNumber: boolean;
   rows: Array<{
     lineItemKey: string;
     salesforceLineItemId: string | null;
@@ -4383,13 +4461,18 @@ function InstallmentPendingDialog({
     totalPending: number;
   }>;
 }) {
+  const showInstallDate = productColumns.includes("installDate");
+  const showProductName = productColumns.includes("productName");
+  const showFixing = productColumns.includes("fixing");
+  const showIncentive = productColumns.includes("incentive");
+  const columnCount = 2 + [showBusinessNumber, showInstallDate, showProductName, showFixing, showIncentive].filter(Boolean).length;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[calc(100vw-2rem)] max-w-[1600px] overflow-hidden p-5 sm:max-w-[1600px] sm:p-7">
         <DialogHeader>
           <DialogTitle>할부구매 입금대기 상세</DialogTitle>
           <DialogDescription>
-            귀속월은 설치월이며, 대금책정과 영업수수료를 독립적으로 표시합니다.
+            귀속월은 제품 설치월입니다.
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[70vh] min-w-0 overflow-y-auto rounded-xl border">
@@ -4397,11 +4480,11 @@ function InstallmentPendingDialog({
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[240px] whitespace-nowrap">가맹점</TableHead>
-                <TableHead className="w-[160px] whitespace-nowrap">사업자번호</TableHead>
-                <TableHead className="w-[140px] whitespace-nowrap">설치일자</TableHead>
-                <TableHead className="w-[300px] whitespace-nowrap">설치제품</TableHead>
-                <TableHead className="w-[170px] whitespace-nowrap text-right">대금책정</TableHead>
-                <TableHead className="w-[170px] whitespace-nowrap text-right">영업수수료</TableHead>
+                {showBusinessNumber && <TableHead className="w-[160px] whitespace-nowrap">사업자번호</TableHead>}
+                {showInstallDate && <TableHead className="w-[140px] whitespace-nowrap">설치일자</TableHead>}
+                {showProductName && <TableHead className="w-[300px] whitespace-nowrap">설치제품</TableHead>}
+                {showFixing && <TableHead className="w-[170px] whitespace-nowrap text-right">대금책정</TableHead>}
+                {showIncentive && <TableHead className="w-[170px] whitespace-nowrap text-right">영업수수료</TableHead>}
                 <TableHead className="w-[190px] whitespace-nowrap text-right">총 입금대기</TableHead>
               </TableRow>
             </TableHeader>
@@ -4409,15 +4492,15 @@ function InstallmentPendingDialog({
               {rows.map((row) => (
                 <TableRow key={row.lineItemKey}>
                   <TableCell className="break-words whitespace-normal font-semibold">{row.merchantName}</TableCell>
-                  <TableCell className="whitespace-nowrap">{row.businessNumber}</TableCell>
-                  <TableCell className="whitespace-nowrap">{row.contractInstallAt?.slice(0, 10) || "-"}</TableCell>
-                  <TableCell className="break-words whitespace-normal">{row.productName}</TableCell>
-                  <TableCell className="whitespace-nowrap text-right">{won(row.fixing)}</TableCell>
-                  <TableCell className="whitespace-nowrap text-right">{won(row.incentive)}</TableCell>
+                  {showBusinessNumber && <TableCell className="whitespace-nowrap">{row.businessNumber}</TableCell>}
+                  {showInstallDate && <TableCell className="whitespace-nowrap">{row.contractInstallAt?.slice(0, 10) || "-"}</TableCell>}
+                  {showProductName && <TableCell className="break-words whitespace-normal">{row.productName}</TableCell>}
+                  {showFixing && <TableCell className="whitespace-nowrap text-right">{won(row.fixing)}</TableCell>}
+                  {showIncentive && <TableCell className="whitespace-nowrap text-right">{won(row.incentive)}</TableCell>}
                   <TableCell className="whitespace-nowrap text-right font-bold text-red-700">{won(row.totalPending)}</TableCell>
                 </TableRow>
               ))}
-              {!rows.length && <TableRow><TableCell colSpan={7} className="h-24 text-center text-slate-500">현재 입금대기 항목이 없습니다.</TableCell></TableRow>}
+              {!rows.length && <TableRow><TableCell colSpan={columnCount} className="h-24 text-center text-slate-500">현재 입금대기 항목이 없습니다.</TableCell></TableRow>}
             </TableBody>
           </Table>
         </div>
@@ -4476,6 +4559,7 @@ export default function SettlementApp() {
       "payments",
       "costs",
       "dealers",
+      "promotions",
       "members",
     ].includes(initialParam("tab"))
       ? initialParam("tab")
@@ -4612,6 +4696,10 @@ export default function SettlementApp() {
             (item.contractInstallAt || "").slice(0, 4),
           ),
         ),
+      ...(selectedDealer?.promotionRevenueEnabled
+        ? dealerMerchants.filter((row) => (row.promotionRevenue ?? 0) > 0 && row.installDate)
+            .map((row) => Number(row.installDate.slice(0, 4)))
+        : []),
       ...data.advancePayments
         .filter((item) => item.dealerId === dealerId)
         .map((item) => Number(item.settlementMonth.slice(0, 4))),
@@ -4637,7 +4725,8 @@ export default function SettlementApp() {
     // A merchant with only historical/active billing data but no product
     // installed in the selected period should not appear in this list.
     const settlementMerchantIds = new Set(
-      [...current.rangeInstallations, ...current.rangePenalties].map((item) => item.merchantId),
+      [...current.rangeInstallations, ...current.rangePenalties,
+        ...current.rangePromotions].map((item) => item.merchantId),
     );
     const settlementMerchants = dealerMerchants.filter((merchant) =>
       settlementMerchantIds.has(merchant.id),
@@ -4714,6 +4803,8 @@ export default function SettlementApp() {
   const merchantListColumns = merchantListColumnsFor(dealer);
   const hasMerchantListColumn = (key: MerchantListColumnKey) =>
     merchantListColumns.includes(key);
+  const merchantProductColumns = merchantDetailInstallationColumnsFor(dealer);
+  const showMerchantBusinessNumber = merchantDetailFieldsFor(dealer).includes("businessNumber");
   const productById = new Map(data.products.map((product) => [product.id, product]));
   const ruleForDate = (date: string) =>
     data.rules
@@ -5144,8 +5235,8 @@ export default function SettlementApp() {
               label: dealer?.flatCommissionEnabled
                 ? "설치 원가(참고)"
                 : "설치 원가",
-              value: calculations.cost,
-              note: "모델·상태·설치일 원가",
+              value: calculations.netInstallationCost,
+              note: dealer?.promotionRevenueEnabled ? undefined : "모델·상태·설치일 원가",
               icon: Boxes,
               tone: "cyan",
             },
@@ -5205,6 +5296,9 @@ export default function SettlementApp() {
                 </p>
               )}
               <p className="mt-5 text-xl font-extrabold">{won(card.value)}</p>
+              {card.key === "installationCost" && dealer?.promotionRevenueEnabled && (
+                <InstallationCostBreakdown cost={calculations.cost} promotionRevenue={calculations.promotionRevenue} />
+              )}
               {showSettlementVat && card.vat !== undefined && (
                 <div className="mt-2 space-y-1 border-t border-current/10 pt-2 text-xs text-slate-500">
                   <p>VAT {won(card.vat)}</p>
@@ -5242,15 +5336,19 @@ export default function SettlementApp() {
               <p className="text-xs text-red-700">전체 {calculations.installmentPending.totalCount}건</p>
             </div>
           </div>
-          <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-            <div className="rounded-xl bg-white/80 px-3 py-2 text-red-800">대금책정 {calculations.installmentPending.fixingCount}건 · {won(calculations.installmentPending.fixingAmount)}</div>
-            <div className="rounded-xl bg-white/80 px-3 py-2 text-red-800">영업수수료 {calculations.installmentPending.incentiveCount}건 · {won(calculations.installmentPending.incentiveAmount)}</div>
-          </div>
+          {(merchantProductColumns.includes("fixing") || merchantProductColumns.includes("incentive")) && (
+            <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+              {merchantProductColumns.includes("fixing") && <div className="rounded-xl bg-white/80 px-3 py-2 text-red-800">대금책정 {calculations.installmentPending.fixingCount}건 · {won(calculations.installmentPending.fixingAmount)}</div>}
+              {merchantProductColumns.includes("incentive") && <div className="rounded-xl bg-white/80 px-3 py-2 text-red-800">영업수수료 {calculations.installmentPending.incentiveCount}건 · {won(calculations.installmentPending.incentiveAmount)}</div>}
+            </div>
+          )}
         </button>}
         {dealer?.installmentPendingEnabled !== false && calculations.installmentPending.totalCount > 0 && <InstallmentPendingDialog
           open={installmentPendingOpen}
           onOpenChange={setInstallmentPendingOpen}
           rows={pendingInstallmentRows}
+          productColumns={merchantProductColumns}
+          showBusinessNumber={showMerchantBusinessNumber}
         />}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -5279,6 +5377,9 @@ export default function SettlementApp() {
                     onSelect={() => setActiveTab("dealers")}
                   >
                     <Building2 /> 딜러 관리
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setActiveTab("promotions")}>
+                    <Gift /> 프로모션 종류
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => setActiveTab("members")}
@@ -5336,7 +5437,7 @@ export default function SettlementApp() {
                           {profitSettlementLabel}
                         </TableHead>
                         {!hideReferenceMetrics && (
-                          <TableHead className="text-right">제품 원가</TableHead>
+                          <TableHead className="text-right">설치 원가</TableHead>
                         )}
                         <TableHead className="text-right">
                           {costSettlementLabel}
@@ -5393,7 +5494,7 @@ export default function SettlementApp() {
                           </TableCell>
                           {!hideReferenceMetrics && (
                             <TableCell className="text-right">
-                              {won(item.cost)}
+                              {won(item.netInstallationCost)}
                             </TableCell>
                           )}
                           <TableCell className="text-right">
@@ -5446,7 +5547,7 @@ export default function SettlementApp() {
                         </TableCell>
                         {!hideReferenceMetrics && (
                           <TableCell className="text-right">
-                            {won(calculations.cost)}
+                            {won(calculations.netInstallationCost)}
                           </TableCell>
                         )}
                         <TableCell className="text-right">
@@ -5794,30 +5895,9 @@ export default function SettlementApp() {
                             sum + item.salesAmount * item.quantity,
                           0,
                         );
-                      const installationCost = merchantInstallations.reduce(
-                          (sum, item) =>
-                            sum + installationCostUnit(item) * item.quantity,
-                          0,
-                        );
-                      const dealerCostAmount = merchantInstallations.reduce(
-                        (sum, item) => {
-                          const itemCost = installationCostUnit(item) * item.quantity;
-                          if (dealer?.flatCommissionEnabled)
-                            return item.transactionClassification === "구매"
-                              ? sum + itemCost
-                              : sum;
-                          return (
-                            sum +
-                            Math.round(
-                              (itemCost *
-                                (ruleForDate(item.contractInstallAt || range.end)
-                                  ?.costShareRate ?? 0)) /
-                                100,
-                            )
-                          );
-                        },
-                        0,
-                      );
+                      const merchantCost = calculations.merchantCosts.get(merchant.id);
+                      const installationCost = (merchantCost?.cost ?? 0) - (merchantCost?.promotionRevenue ?? 0);
+                      const dealerCostAmount = merchantCost?.dealerCost ?? 0;
                       const dealerPaymentProfit = dealer?.flatCommissionEnabled
                         ? 0
                         : calculations.rangePayments
@@ -5895,10 +5975,10 @@ export default function SettlementApp() {
                         >
                           <TableCell>
                             <b>{merchant.name}</b>
-                            {missingDirectCostsFor(merchant.id).length > 0 && <div className="mt-1"><Badge className="bg-amber-50 text-amber-800">직접 입력 원가 미등록 {missingDirectCostsFor(merchant.id).length}건</Badge><p className="mt-1 text-xs text-amber-800">{[...new Set(missingDirectCostsFor(merchant.id).map(item => productName(item.productId)))].join(", ")}</p></div>}
-                            <div className="text-xs text-slate-500">
+                            {hasSettlementColumn("installationCost") && missingDirectCostsFor(merchant.id).length > 0 && <div className="mt-1"><Badge className="bg-amber-50 text-amber-800">직접 입력 원가 미등록 {missingDirectCostsFor(merchant.id).length}건</Badge>{merchantProductColumns.includes("productName") && <p className="mt-1 text-xs text-amber-800">{[...new Set(missingDirectCostsFor(merchant.id).map(item => productName(item.productId)))].join(", ")}</p>}</div>}
+                            {showMerchantBusinessNumber && <div className="text-xs text-slate-500">
                               {merchant.businessNumber}
-                            </div>
+                            </div>}
                           </TableCell>
                           {hasSettlementColumn("installDate") && (
                             <TableCell>
@@ -6102,15 +6182,20 @@ export default function SettlementApp() {
               </div>
               <div className="space-y-3 border-b py-5 text-sm">
                 {!hideReferenceMetrics && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">설치 원가</span>
-                    <b>{won(calculations.cost)}</b>
+                  <div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">설치 원가</span>
+                      <b>{won(calculations.netInstallationCost)}</b>
+                    </div>
+                    {dealer?.promotionRevenueEnabled && (
+                      <InstallationCostBreakdown cost={calculations.cost} promotionRevenue={calculations.promotionRevenue} costLabel="기기 설치 원가" />
+                    )}
                   </div>
                 )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">{costSettlementLabel}</span>
                   <b className="text-orange-700">
-                    -{won(calculations.dealerCost)}
+                    {won(-calculations.dealerCost)}
                   </b>
                 </div>
               </div>
@@ -6421,15 +6506,20 @@ export default function SettlementApp() {
                         ];
                         const itemSummary = items
                           .map(
-                            (item) =>
-                              `${productName(item.productId)} ${item.condition} ${item.quantity}대${item.salesAmount ? ` · 공급가액 ${won(item.salesAmount)}` : ""}`,
+                            (item) => [
+                              merchantProductColumns.includes("productName") ? productName(item.productId) : "",
+                              merchantProductColumns.includes("condition") ? item.condition : "",
+                              merchantProductColumns.includes("quantity") ? `${item.quantity}대` : "",
+                              merchantProductColumns.includes("salesAmount") && item.salesAmount ? `공급가액 ${won(item.salesAmount)}` : "",
+                            ].filter(Boolean).join(" · "),
                           )
+                          .filter(Boolean)
                           .join(", ");
                         const installationCost = items.reduce(
                           (sum, item) =>
                             sum + installationCostUnit(item) * item.quantity,
                           0,
-                        );
+                        ) - (dealer?.promotionRevenueEnabled ? (merchant.promotionRevenue ?? 0) : 0);
                         const missingCostCount = items.filter(
                           (item) => !item.unitCostRegistered,
                         ).length;
@@ -6462,10 +6552,10 @@ export default function SettlementApp() {
                             )}
                             <TableCell>
                               <b>{merchant.name}</b>
-                            {missingDirectCostsFor(merchant.id).length > 0 && <div className="mt-1"><Badge className="bg-amber-50 text-amber-800">직접 입력 원가 미등록 {missingDirectCostsFor(merchant.id).length}건</Badge><p className="mt-1 text-xs text-amber-800">{[...new Set(missingDirectCostsFor(merchant.id).map(item => productName(item.productId)))].join(", ")}</p></div>}
-                              <div className="text-xs text-slate-500">
+                            {hasMerchantListColumn("installationCost") && missingDirectCostsFor(merchant.id).length > 0 && <div className="mt-1"><Badge className="bg-amber-50 text-amber-800">직접 입력 원가 미등록 {missingDirectCostsFor(merchant.id).length}건</Badge>{merchantProductColumns.includes("productName") && <p className="mt-1 text-xs text-amber-800">{[...new Set(missingDirectCostsFor(merchant.id).map(item => productName(item.productId)))].join(", ")}</p>}</div>}
+                              {showMerchantBusinessNumber && <div className="text-xs text-slate-500">
                                 {merchant.businessNumber}
-                              </div>
+                              </div>}
                             </TableCell>
                             {hasMerchantListColumn("van") && (
                               <TableCell>
@@ -6565,7 +6655,7 @@ export default function SettlementApp() {
                     {!managedMerchantRows.length && (
                       <TableRow>
                         <TableCell
-                          colSpan={data.access.role === "admin" ? 9 : 8}
+                          colSpan={merchantListColumns.length + (data.access.role === "admin" ? 3 : 2)}
                           className="h-24 text-center text-slate-500"
                         >
                           검색 결과에 맞는 가맹점이 없습니다.
@@ -7031,6 +7121,9 @@ export default function SettlementApp() {
                 </div>
               </div>
             </section>
+          )}
+          {activeTab === "promotions" && data.access.role === "admin" && (
+            <PromotionTypeSettings data={data} onSaved={setData} />
           )}
           {activeTab === "dealers" && data.access.role === "admin" && (
             <div className="grid gap-5">

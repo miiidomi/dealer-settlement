@@ -27,6 +27,17 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
     const usesFlatCommission =
       selectedDealer?.flatCommissionEnabled === true;
     const usesVanSettlement = selectedDealer?.vanSettlementEnabled !== false;
+    const promotionsByMonth = new Map<string, { merchantId: number; amount: number }[]>();
+    if (selectedDealer?.promotionRevenueEnabled) {
+      for (const merchant of dealerMerchants) {
+        const month = merchant.installDate.slice(0, 7);
+        const amount = merchant.promotionRevenue ?? 0;
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || amount <= 0) continue;
+        const entries = promotionsByMonth.get(month) ?? [];
+        entries.push({ merchantId: merchant.id, amount });
+        promotionsByMonth.set(month, entries);
+      }
+    }
     const ruleFor = (date: string) =>
       data.rules
         .filter(
@@ -35,6 +46,12 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
             rule.effectiveFrom.slice(0, 7) <= date.slice(0, 7),
         )
         .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.id - a.id)[0];
+    const installationCostShareRate = (
+      installation: DashboardData["installations"][number],
+      fallbackMonth: string,
+    ) => usesFlatCommission
+      ? (installation.transactionClassification === "구매" ? 100 : 0)
+      : (ruleFor(installation.contractInstallAt || fallbackMonth)?.costShareRate ?? 0);
     const rentalAmountFor = (
       installation: DashboardData["installations"][number],
       fallbackMonth: string,
@@ -144,10 +161,42 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         0,
       );
       const paymentRevenue = paid;
-      const cost = rangeInstallations.reduce(
-        (sum, item) => sum + item.quantity * installationCostUnit(item),
-        0,
+      const merchantCosts = new Map<number, { cost: number; dealerCost: number; promotionRevenue: number }>();
+      const costForMerchant = (merchantId: number) => {
+        const totals = merchantCosts.get(merchantId) ?? { cost: 0, dealerCost: 0, promotionRevenue: 0 };
+        merchantCosts.set(merchantId, totals);
+        return totals;
+      };
+      const purchaseMerchantMonths = new Set<string>();
+      for (const item of rangeInstallations) {
+        const totals = costForMerchant(item.merchantId);
+        const cost = item.quantity * installationCostUnit(item);
+        totals.cost += cost;
+        totals.dealerCost += Math.round(cost * installationCostShareRate(item, end) / 100);
+        if (usesFlatCommission && item.transactionClassification === "구매")
+          purchaseMerchantMonths.add(`${item.merchantId}:${item.contractInstallAt?.slice(0, 7)}`);
+      }
+      const rangePromotions = months.flatMap((month) =>
+        (promotionsByMonth.get(month) ?? []).map(({ merchantId, amount }) => {
+          const rate = usesFlatCommission
+            ? (purchaseMerchantMonths.has(`${merchantId}:${month}`) ? 100 : 0)
+            : (ruleFor(month)?.costShareRate ?? 0);
+          const dealerCostReduction = Math.round(amount * rate / 100);
+          const totals = costForMerchant(merchantId);
+          totals.promotionRevenue += amount;
+          totals.dealerCost -= dealerCostReduction;
+          return { month, merchantId, amount, rate, dealerCostReduction };
+        }),
       );
+      let cost = 0;
+      let promotionRevenue = 0;
+      let dealerCost = 0;
+      for (const totals of merchantCosts.values()) {
+        cost += totals.cost;
+        promotionRevenue += totals.promotionRevenue;
+        dealerCost += totals.dealerCost;
+      }
+      const netInstallationCost = cost - promotionRevenue;
       const installmentRevenue = rangeInstallations
         .filter((item) => item.transactionClassification === "할부구매")
         .reduce((sum, item) => sum + eligibleInstallmentRevenue(item), 0);
@@ -178,24 +227,6 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
       const penalty = penaltySummary(data.cancellationPenalties.filter(row => merchantIds.has(row.merchantId) && row.dealerId === dealerId), selectedDealer?.penaltySettlementEnabled === true, start, end);
       const revenue =
         paymentRevenue + purchaseRevenue + totalInstallmentRevenue + vanFeeRevenue + penalty.revenue;
-      const dealerCost = rangeInstallations.reduce((sum, item) => {
-        if (usesFlatCommission)
-          return item.transactionClassification === "구매"
-            ? sum + item.quantity * installationCostUnit(item)
-            : sum;
-        const rule = ruleFor(
-          item.contractInstallAt || end,
-        );
-        return (
-          sum +
-          Math.round(
-            (item.quantity *
-              installationCostUnit(item) *
-              (rule?.costShareRate ?? 0)) /
-              100,
-          )
-        );
-      }, 0);
       const flatCommissionRevenue = usesFlatCommission
         ? rangeInstallations
             .filter(
@@ -262,7 +293,8 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         }, 0);
       const vanPayouts = vanSettlementBreakdown(months,
         data.vanSettlements.filter(row => row.dealerId === dealerId),
-        ruleFor, usesVanSettlement, usesFlatCommission);
+        ruleFor, usesVanSettlement, usesFlatCommission,
+      );
       const dealerProfitFromVanFees = vanPayouts.reduce((sum, row) => sum + row.payout, 0);
       const vanFixedAfterVat = vanPayouts.reduce((sum, row) => sum + row.fixedAfterVat, 0);
       const dealerProfit =
@@ -292,6 +324,8 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         billedPaid,
         vat,
         cost,
+        netInstallationCost,
+        merchantCosts,
         paymentRevenue,
         purchaseRevenue,
         installmentRevenue: totalInstallmentRevenue,
@@ -301,6 +335,8 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         vanPayouts,
         dealerProfitFromVanFees,
         vanFixedAfterVat,
+        promotionRevenue,
+        rangePromotions,
         flatCommissionRevenue,
         revenue,
         dealerCost,
@@ -313,6 +349,6 @@ export function createSettlementCalculator(data: DashboardData, dealerId: number
         finalSettlement,
       };
     };
-    return { dealerMerchants, merchantIds, billingPayers, selectedDealer, usesVanSettlement, ruleFor, commissionRuleFor, metricsFor };
+    return { dealerMerchants, merchantIds, billingPayers, selectedDealer, usesVanSettlement, ruleFor, installationCostShareRate, commissionRuleFor, metricsFor };
 }
 
