@@ -4726,7 +4726,7 @@ export default function SettlementApp() {
     // installed in the selected period should not appear in this list.
     const settlementMerchantIds = new Set(
       [...current.rangeInstallations, ...current.rangePenalties,
-        ...current.promotionSettlements.flatMap((row) => row.entries)].map((item) => item.merchantId),
+        ...current.rangePromotions].map((item) => item.merchantId),
     );
     const settlementMerchants = dealerMerchants.filter((merchant) =>
       settlementMerchantIds.has(merchant.id),
@@ -5235,7 +5235,7 @@ export default function SettlementApp() {
               label: dealer?.flatCommissionEnabled
                 ? "설치 원가(참고)"
                 : "설치 원가",
-              value: calculations.cost - calculations.promotionRevenue,
+              value: calculations.netInstallationCost,
               note: dealer?.promotionRevenueEnabled ? undefined : "모델·상태·설치일 원가",
               icon: Boxes,
               tone: "cyan",
@@ -5437,7 +5437,7 @@ export default function SettlementApp() {
                           {profitSettlementLabel}
                         </TableHead>
                         {!hideReferenceMetrics && (
-                          <TableHead className="text-right">제품 원가</TableHead>
+                          <TableHead className="text-right">설치 원가</TableHead>
                         )}
                         <TableHead className="text-right">
                           {costSettlementLabel}
@@ -5494,7 +5494,7 @@ export default function SettlementApp() {
                           </TableCell>
                           {!hideReferenceMetrics && (
                             <TableCell className="text-right">
-                              {won(item.cost)}
+                              {won(item.netInstallationCost)}
                             </TableCell>
                           )}
                           <TableCell className="text-right">
@@ -5547,7 +5547,7 @@ export default function SettlementApp() {
                         </TableCell>
                         {!hideReferenceMetrics && (
                           <TableCell className="text-right">
-                            {won(calculations.cost)}
+                            {won(calculations.netInstallationCost)}
                           </TableCell>
                         )}
                         <TableCell className="text-right">
@@ -5895,34 +5895,9 @@ export default function SettlementApp() {
                             sum + item.salesAmount * item.quantity,
                           0,
                         );
-                      const installationCost = merchantInstallations.reduce(
-                          (sum, item) =>
-                            sum + installationCostUnit(item) * item.quantity,
-                          0,
-                        );
-                      const dealerCostAmount = merchantInstallations.reduce(
-                        (sum, item) => {
-                          const itemCost = installationCostUnit(item) * item.quantity;
-                          const promotion = calculations.promotionSettlements.find(
-                            (row) => row.month === item.contractInstallAt?.slice(0, 7),
-                          );
-                          if (promotion) return sum + Math.round(itemCost * promotion.rate / 100);
-                          if (dealer?.flatCommissionEnabled)
-                            return item.transactionClassification === "구매"
-                              ? sum + itemCost
-                              : sum;
-                          return (
-                            sum +
-                            Math.round(
-                              (itemCost *
-                                (ruleForDate(item.contractInstallAt || range.end)
-                                  ?.costShareRate ?? 0)) /
-                                100,
-                            )
-                          );
-                        },
-                        0,
-                      );
+                      const merchantCost = calculations.merchantCosts.get(merchant.id);
+                      const installationCost = (merchantCost?.cost ?? 0) - (merchantCost?.promotionRevenue ?? 0);
+                      const dealerCostAmount = merchantCost?.dealerCost ?? 0;
                       const dealerPaymentProfit = dealer?.flatCommissionEnabled
                         ? 0
                         : calculations.rangePayments
@@ -6210,22 +6185,17 @@ export default function SettlementApp() {
                   <div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">설치 원가</span>
-                      <b>{won(calculations.cost - calculations.promotionRevenue)}</b>
+                      <b>{won(calculations.netInstallationCost)}</b>
                     </div>
                     {dealer?.promotionRevenueEnabled && (
                       <InstallationCostBreakdown cost={calculations.cost} promotionRevenue={calculations.promotionRevenue} costLabel="기기 설치 원가" />
                     )}
                   </div>
                 )}
-                {calculations.promotionSettlements.map((row) => (
-                  <p key={row.month} className="text-xs text-slate-500">
-                    {row.month} ({won(row.vanFee)} − ({won(row.productCost)} − {won(row.amount)})) × {row.rate}% = {won(row.settlement)}
-                  </p>
-                ))}
                 <div className="flex justify-between">
                   <span className="text-slate-500">{costSettlementLabel}</span>
                   <b className="text-orange-700">
-                    -{won(calculations.dealerCost)}
+                    {won(-calculations.dealerCost)}
                   </b>
                 </div>
               </div>
@@ -6549,7 +6519,7 @@ export default function SettlementApp() {
                           (sum, item) =>
                             sum + installationCostUnit(item) * item.quantity,
                           0,
-                        );
+                        ) - (dealer?.promotionRevenueEnabled ? (merchant.promotionRevenue ?? 0) : 0);
                         const missingCostCount = items.filter(
                           (item) => !item.unitCostRegistered,
                         ).length;

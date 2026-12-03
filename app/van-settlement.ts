@@ -8,11 +8,10 @@ export const vanRuleLabel = (rule?: Rule) => rule?.vanShareRate == null
 export function vanSettlementBreakdown(
   months: string[], rows: VanSettlement[], ruleFor: (month: string) => Rule | undefined,
   enabled: boolean, flatCommission: boolean,
-  separateJulyAugust = false,
 ) {
   if (!enabled) return [];
   const july = ruleFor("2026-07"), august = ruleFor("2026-08");
-  const combined = !separateJulyAugust && july?.vanShareRate != null && august?.vanShareRate != null &&
+  const combined = july?.vanShareRate != null && august?.vanShareRate != null &&
     july.vanCombineJulyAugust === true && august.vanCombineJulyAugust === true &&
     Boolean(july.vanFixedAfterVat) === Boolean(august.vanFixedAfterVat) &&
     july.vanShareRate === august.vanShareRate &&

@@ -113,9 +113,9 @@ test('promotion amount is scoped to the dealer, can be cleared, and survives tur
   assert.equal(result.data.merchants[0].promotionRevenue,10000);
   assert.equal((await post({...promotion,promotionRevenue:null})).data.merchants[0].promotionRevenue,null);
 });
-test('registered promotions apply the requested VAN and cost formula once, in the merchant installation month',async()=>{
+test('promotions reduce installation cost once without changing the VAN payout',async()=>{
   fixture();
-  sqlDb.exec(`UPDATE dealer_rules SET cost_share_rate=100,van_share_rate=20,van_fixed_amount=10000;
+  sqlDb.exec(`UPDATE dealer_rules SET cost_share_rate=100,van_share_rate=20,van_fixed_amount=10000,van_fixed_after_vat=1;
     INSERT INTO merchants (id,name,business_number,dealer_id,install_date) VALUES (2,'추가 가맹점','TEST-002',1,'2026-09-10');
     INSERT INTO van_settlements (id,dealer_id,settlement_month,van_company,van_fee,source_file,created_at,updated_at)
       VALUES (1,1,'2026-09','테스트 VAN',200000,'test','2026-09-01','2026-09-01');`);
@@ -129,14 +129,24 @@ test('registered promotions apply the requested VAN and cost formula once, in th
   const applied=monthly(data);
   assert.equal(applied.promotionRevenue,10000);
   assert.equal(applied.revenue,300000);
-  assert.equal(applied.promotionSettlements[0].settlement,80000);
-  assert.equal(applied.settlementSupply,130000);
-  assert.equal(applied.finalSettlement,143000);
-  assert.equal(applied.vanFixedAfterVat,0);
+  assert.equal(applied.netInstallationCost,40000);
+  assert.equal(applied.dealerCost,40000);
+  assert.equal(applied.merchantCosts.get(1).dealerCost,40000);
+  assert.equal(applied.dealerProfit,88000);
+  assert.equal(applied.dealerProfitFromVanFees,48000);
+  assert.deepEqual(applied.vanPayouts,monthly(before).vanPayouts);
+  assert.equal(applied.settlementSupply,48000);
+  assert.equal(applied.finalSettlement,62800);
+  assert.equal(applied.vanFixedAfterVat,10000);
+  const noVanRecords=monthly({...data,vanSettlements:[]});
+  assert.equal(noVanRecords.dealerCost,40000);
+  assert.equal(noVanRecords.netInstallationCost,40000);
   assert.equal(monthly(data,'2026-10').promotionRevenue,0);
   assert.equal(monthly(data,'2026-09','2026-10').promotionRevenue,10000);
   const current=capture(data,1,'2026-09','2026-09-28T00:00:00Z');
   assert.equal(current.lines.find(row=>row.key==='promotion:1').fields['프로모션 수익'],10000);
+  assert.equal(current.lines.find(row=>row.key==='installation:1').fields['원가 분담율'],100);
+  assert.equal(current.lines.find(row=>row.key==='vanPayout:2026-09').fields['딜러 지급액'],48000);
   assert.ok(!current.lines.some(row=>row.key==='promotion:2'));
   const prior={...current,totals:{...current.totals,revenue:310000}};
   assert.equal(check({paid:true,paidSnapshot:JSON.stringify(prior)},current).state,'unchanged');
