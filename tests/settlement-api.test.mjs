@@ -89,6 +89,123 @@ test('administrator saves VAT-exclusive VAN handling by effective month',async()
   assert.equal((await post({...request,vanFixedTiming:'beforeVat'})).status,201);
   assert.equal((await getData()).rules.find(rule=>rule.id===saved.id).vanFixedAfterVat,false);
 });
+test('promotion amount is scoped to the dealer, can be cleared, and survives turning the feature off',async()=>{
+  fixture();
+  const settings={action:'saveDealer',dealerId:1,name:'테스트 딜러'};
+  const promotion={action:'saveMerchantPromotionRevenue',merchantId:1,promotionRevenue:10000};
+  const before=await getData();
+  assert.equal(before.dealers[0].promotionRevenueEnabled,false);
+  assert.equal((await post(promotion)).status,400);
+  assert.equal((await post({...settings,promotionRevenueEnabled:'on'})).status,400);
+  assert.equal((await post({...settings,promotionRevenueEnabled:true})).status,201);
+  for (const invalid of [-1,1.5,'10000',Number.MAX_SAFE_INTEGER+1,undefined]) {
+    assert.equal((await post({...promotion,promotionRevenue:invalid})).status,400);
+  }
+  assert.equal((await post({...promotion,merchantId:99})).status,404);
+  assert.equal((await post(settings)).data.dealers[0].promotionRevenueEnabled,true);
+  assert.equal((await post(promotion)).data.merchants[0].promotionRevenue,10000);
+  globalThis.__settlementTest.access.role='dealer';
+  assert.equal((await post({...promotion,promotionRevenue:null})).status,403);
+  globalThis.__settlementTest.access.role='admin';
+  let result=await post({...settings,promotionRevenueEnabled:false});
+  assert.equal(result.data.merchants[0].promotionRevenue,null);
+  result=await post({...settings,promotionRevenueEnabled:true});
+  assert.equal(result.data.merchants[0].promotionRevenue,10000);
+  assert.equal((await post({...promotion,promotionRevenue:null})).data.merchants[0].promotionRevenue,null);
+});
+test('promotions reduce installation cost once without changing the VAN payout',async()=>{
+  fixture();
+  sqlDb.exec(`UPDATE dealer_rules SET cost_share_rate=100,van_share_rate=20,van_fixed_amount=10000,van_fixed_after_vat=1;
+    INSERT INTO merchants (id,name,business_number,dealer_id,install_date) VALUES (2,'추가 가맹점','TEST-002',1,'2026-09-10');
+    INSERT INTO van_settlements (id,dealer_id,settlement_month,van_company,van_fee,source_file,created_at,updated_at)
+      VALUES (1,1,'2026-09','테스트 VAN',200000,'test','2026-09-01','2026-09-01');`);
+  const {createSettlementCalculator}=await vite.ssrLoadModule('/app/settlement-calculation.ts');
+  const before=await getData();
+  const monthly=(data,start='2026-09',end=start)=>createSettlementCalculator(data,1).metricsFor(start,end);
+  const original=capture(before,1,'2026-09','');
+  await post({action:'saveDealer',dealerId:1,name:'테스트 딜러',promotionRevenueEnabled:true});
+  assert.equal(key(capture(await getData(),1,'2026-09','')),key(original));
+  const {data}=await post({action:'saveMerchantPromotionRevenue',merchantId:1,promotionRevenue:10000});
+  const applied=monthly(data);
+  assert.equal(applied.promotionRevenue,10000);
+  assert.equal(applied.revenue,300000);
+  assert.equal(applied.netInstallationCost,40000);
+  assert.equal(applied.dealerCost,40000);
+  assert.equal(applied.merchantCosts.get(1).dealerCost,40000);
+  assert.equal(applied.dealerProfit,88000);
+  assert.equal(applied.dealerProfitFromVanFees,48000);
+  assert.deepEqual(applied.vanPayouts,monthly(before).vanPayouts);
+  assert.equal(applied.settlementSupply,48000);
+  assert.equal(applied.finalSettlement,62800);
+  assert.equal(applied.vanFixedAfterVat,10000);
+  const noVanRecords=monthly({...data,vanSettlements:[]});
+  assert.equal(noVanRecords.dealerCost,40000);
+  assert.equal(noVanRecords.netInstallationCost,40000);
+  assert.equal(monthly(data,'2026-10').promotionRevenue,0);
+  assert.equal(monthly(data,'2026-09','2026-10').promotionRevenue,10000);
+  const current=capture(data,1,'2026-09','2026-09-28T00:00:00Z');
+  assert.equal(current.lines.find(row=>row.key==='promotion:1').fields['프로모션 수익'],10000);
+  assert.equal(current.lines.find(row=>row.key==='installation:1').fields['원가 분담율'],100);
+  assert.equal(current.lines.find(row=>row.key==='vanPayout:2026-09').fields['딜러 지급액'],48000);
+  assert.ok(!current.lines.some(row=>row.key==='promotion:2'));
+  const prior={...current,totals:{...current.totals,revenue:310000}};
+  assert.equal(check({paid:true,paidSnapshot:JSON.stringify(prior)},current).state,'unchanged');
+});
+test('merchant promotion types preserve legacy amounts and update one aggregate atomically',async()=>{
+  fixture();
+  const {createSettlementCalculator}=await vite.ssrLoadModule('/app/settlement-calculation.ts');
+  const settings={action:'saveDealer',dealerId:1,name:'테스트 딜러'};
+  const createType=(name)=>post({action:'createPromotionType',name});
+  assert.equal((await createType('  신규   설치  ')).status,201);
+  assert.equal((await createType('신규 설치')).status,409);
+  const catalog=(await createType('기간 한정')).data.promotionTypes;
+  const a=catalog.find((row)=>row.name==='신규 설치').id;
+  const b=catalog.find((row)=>row.name==='기간 한정').id;
+  assert.equal((await post({...settings,promotionRevenueEnabled:true})).status,201);
+  await post({action:'saveMerchantPromotionRevenue',merchantId:1,promotionRevenue:8000});
+  const save=(promotionItems, merchant={})=>post({
+    action:'saveMerchantPromotionItems',merchantId:1,promotionItems,
+    expectedItems:merchant.promotionItems??null,expectedTotal:merchant.promotionRevenue??8000,
+  });
+  const older=(await getData()).merchants[0];
+  assert.equal(older.promotionRevenue,8000);
+  assert.equal(older.promotionItems,null);
+  assert.equal((await save([{typeId:a,amount:0},{typeId:a,amount:1}])).status,400);
+  assert.equal((await save([{typeId:999,amount:100}])).status,400);
+  assert.equal((await save([{typeId:0,amount:8001}])).status,400);
+  assert.equal((await save([{typeId:0,amount:8000},{typeId:a,amount:2000}])).data.merchants[0].promotionRevenue,10000);
+  assert.equal((await save([{typeId:a,amount:9000}])).status,409);
+  const current=(await getData()).merchants[0];
+  const items=[{typeId:a,amount:12000},{typeId:b,amount:8000}];
+  const updated=await save(items,current);
+  assert.equal(updated.status,201);
+  assert.deepEqual(JSON.parse(updated.data.merchants[0].promotionItems),items);
+  assert.equal(updated.data.merchants[0].promotionRevenue,20000);
+  const calc=createSettlementCalculator(updated.data,1);
+  assert.equal(calc.metricsFor('2026-09','2026-09').promotionRevenue,20000);
+  assert.equal(calc.metricsFor('2026-10','2026-10').promotionRevenue,0);
+  const hidden=await post({...settings,promotionRevenueEnabled:false});
+  assert.equal(hidden.data.merchants[0].promotionItems,null);
+  assert.equal(createSettlementCalculator(hidden.data,1).metricsFor('2026-09','2026-09').promotionRevenue,0);
+  assert.equal((await save([],updated.data.merchants[0])).status,409);
+  await post({...settings,promotionRevenueEnabled:true});
+  assert.equal((await save([],updated.data.merchants[0])).data.merchants[0].promotionRevenue,null);
+  globalThis.__settlementTest.access.role='dealer';
+  assert.equal((await createType('딜러 수정')).status,403);
+  assert.equal((await save(items)).status,403);
+});
+test('dealer column selections survive a later settings update that omits visibility',async()=>{
+  fixture();
+  const settings={action:'saveDealer',dealerId:1,name:'테스트 딜러'};
+  const choices={
+    merchantDetailInstallationColumns:['installDate','productName'],
+    merchantListColumns:['installedProducts'],
+    settlementListColumns:[],
+  };
+  assert.equal((await post({...settings,...choices})).status,201);
+  const data=(await post(settings)).data;
+  for (const [key,value] of Object.entries(choices)) assert.deepEqual(JSON.parse(data.dealers[0][key]),value);
+});
 test('direct cost input survives catalogue defaults and zero input differs from missing input',async()=>{
   fixture();
   sqlDb.exec(`UPDATE products SET direct_cost_allowed=1;

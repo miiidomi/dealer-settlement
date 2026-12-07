@@ -44,7 +44,7 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
         "제품 ID": row.productId, "설치일": row.contractInstallAt, "거래유형": row.transactionClassification,
         ...(currentInstallation ? { "제품 상태": row.condition, "수량": row.quantity,
           "단위 원가": installationCostUnit(row), "제품 원가 합계": row.quantity * installationCostUnit(row),
-          "원가 분담율": flat ? (row.transactionClassification === "구매" ? 100 : 0) : (rule?.costShareRate ?? 0),
+          "원가 분담율": calculator.installationCostShareRate(row, month),
           "수당": flat && !["구매", "할부구매", "무상"].includes(row.transactionClassification ?? "")
             ? (commission?.commissionAmount ?? 0) * row.quantity : 0 } : {}),
         ...(row.transactionClassification === "할부구매" ? {
@@ -76,6 +76,11 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
       "쉐어 대상금액": row.sharedBase, "쉐어율": row.shareRate, "딜러 지급액": row.payout,
       "대상 실적": row.sourceRows.map(source => `${source.id}:${source.settlementMonth}:${source.vanFee}`).sort().join(",") },
   });
+  for (const entry of metrics.rangePromotions) lines.push({
+    key: `promotion:${entry.merchantId}`, merchantName: merchants.get(entry.merchantId)?.name ?? "-",
+    label: "프로모션 수익", fields: { "프로모션 수익": entry.amount, "귀속월": entry.month,
+      "원가 분담율": entry.rate, "딜러 원가 차감액": entry.dealerCostReduction },
+  });
   for (const row of metrics.rangeAdvances) lines.push({ key: `advance:${row.id}`, merchantName: "딜러 공통",
     label: "선지급", fields: { "선지급": row.amount, "정산월": row.settlementMonth } });
   for (const row of metrics.rangePenalties) lines.push({ key: `penalty:${row.salesforceCaseId}`,
@@ -87,10 +92,11 @@ export function captureSettlementSnapshot(data: DashboardData, dealerId: number,
     lines: lines.sort((a,b) => a.key.localeCompare(b.key)) };
 }
 
-/** Excludes timestamps and display labels. Stable across row/query order changes. */
+/** Compares calculation inputs and amounts, independent of display subtotals. */
 export function settlementCalculationKey(snapshot: SettlementSnapshot) {
   return JSON.stringify({ dealerId: snapshot.dealerId, month: snapshot.month,
-    totals: Object.keys(SETTLEMENT_METRICS).map(key => snapshot.totals[key as MetricKey]),
+    totals: Object.keys(SETTLEMENT_METRICS).filter(key => key !== "revenue")
+      .map(key => snapshot.totals[key as MetricKey]),
     lines: snapshot.lines.map(row => ({ key: row.key,
       fields: Object.keys(row.fields).sort().map(key => [key, row.fields[key]]) }))
       .sort((a,b) => a.key.localeCompare(b.key)) });

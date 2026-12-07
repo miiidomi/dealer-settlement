@@ -75,6 +75,47 @@ test('unallocated past installments are visible as payment transition changes wi
   assert.ok(warnings.some(x=>x.code==='payment_transition_changes_total'&&x.impact===55000));assert.equal(JSON.stringify(data),before);
   assert.ok(explanationRows(data,1,month,month,testEnv()).some(x=>String(x.why).includes('과거 설치')));
 });
+test('MCP excludes promotions from total revenue and applies them to final settlement',()=>{
+  const data=fixture();
+  Object.assign(data.dealers[0],camelRow({promotion_revenue_enabled:1}));
+  Object.assign(data.merchants[0],camelRow({promotion_revenue:10000}));
+  const env=testEnv();
+  const result=settlementSummary(data,1,month,month,env);
+  assert.equal(result.totals.promotionRevenue,10000);
+  assert.equal(result.totals.equipmentInstallationCost,50000);
+  assert.equal(result.totals.installationCost,40000);
+  assert.equal(result.totals.promotionCostReduction,5000);
+  assert.equal(result.totals.revenue,100000);
+  assert.equal(result.totals.dealerProfit,50000);
+  assert.equal(result.totals.dealerCost,20000);
+  assert.equal(result.totals.finalSettlement,33000);
+  assert.equal(result.totals.finalSettlement,createSettlementCalculator(data,1).metricsFor(month,month).finalSettlement);
+  assert.equal(explanationRows(data,1,month,month,env,1).find(row=>row.key==='promotion:1').fields['프로모션 수익'],10000);
+});
+test('Daenu cost is identical for missing VAN records and a reported VAN fee',()=>{
+  const data=fixture();
+  Object.assign(data.dealers[0],{promotionRevenueEnabled:true,vanSettlementEnabled:true});
+  Object.assign(data.rules[0],{costShareRate:100,vanFixedAmount:100000,vanShareRate:50,vanFixedAfterVat:true});
+  Object.assign(data.merchants[0],{promotionRevenue:520000});
+  Object.assign(data.installations[0],{unitCostSnapshot:779000});
+  data.payments=[];
+  data.advancePayments=[{id:1,dealerId:1,settlementMonth:month,amount:100000}];
+  const env=testEnv();
+  const withoutVan=settlementSummary(data,1,month,month,env);
+  assert.equal(withoutVan.totals.installationCost,259000);
+  assert.equal(withoutVan.totals.dealerCost,259000);
+  assert.equal(withoutVan.totals.dealerProfit,0);
+  data.vanSettlements=[{id:1,dealerId:1,settlementMonth:month,vanFee:500000}];
+  const withVan=settlementSummary(data,1,month,month,env);
+  assert.equal(withVan.totals.installationCost,259000);
+  assert.equal(withVan.totals.dealerCost,259000);
+  assert.equal(withVan.totals.dealerProfit,200000);
+  assert.equal(withVan.totals.revenue,500000);
+  data.dealers[0].promotionRevenueEnabled=false;
+  const promotionOff=settlementSummary(data,1,month,month,env);
+  assert.equal(promotionOff.totals.installationCost,779000);
+  assert.deepEqual(promotionOff.vanPayouts,withVan.vanPayouts);
+});
 test('period VAT rounding differences are disclosed with the exact impact',()=>{
   const data=fixture();data.installations=[];data.rules[0].profitShareRate=100;
   data.payments=[{...data.payments[0],supplyAmount:5,paymentDate:'2026-08-01'},{...data.payments[0],id:2,supplyAmount:5,paymentDate:'2026-09-01'}];
@@ -114,4 +155,10 @@ test('MCP reads manual VAN settings and matches the site August combined payout'
   const explain=explanationRows(data,1,'2026-08','2026-08',testEnv());
   assert.ok(explain.some(row=>row.fields?.['딜러 지급액']===350000));
   assert.equal(normalizeDashboard(data).rules[0].vanFixedAmount,100000);
+  data.dealers[0].promotionRevenueEnabled=true;
+  Object.assign(data.merchants[0],{installDate:'2026-08-01',promotionRevenue:10000});
+  data.installations[0].contractInstallAt='2026-08-01';
+  const withPromotion=settlementSummary(data,1,'2026-08','2026-08',testEnv());
+  assert.deepEqual(withPromotion.vanPayouts,result.vanPayouts);
+  assert.equal(withPromotion.totals.installationCost,40000);
 });

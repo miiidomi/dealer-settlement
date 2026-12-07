@@ -4,6 +4,7 @@ export type Dealer = {
   salesforceManagerValue: string | null;
   penaltySettlementEnabled: boolean;
   settlementVatEnabled?: boolean;
+  promotionRevenueEnabled?: boolean;
   advanceEnabled: boolean;
   flatCommissionEnabled: boolean;
   vanSettlementEnabled: boolean;
@@ -87,10 +88,14 @@ export type Merchant = {
   businessNumber: string;
   dealerId: number;
   installDate: string;
+  promotionRevenue?: number | null;
+  promotionItems?: string | null;
   accountStatus: string | null;
   salesforceId: string | null;
   lastSyncedAt: string | null;
 };
+export type PromotionType = { id: number; name: string };
+export type MerchantPromotion = { typeId: number; amount: number };
 export type Installation = {
   id: number;
   merchantId: number;
@@ -215,6 +220,7 @@ export type DashboardData = {
   dealerCategoryCosts: DealerCategoryCost[];
   dealerCommissionRules: DealerCommissionRule[];
   merchants: Merchant[];
+  promotionTypes?: PromotionType[];
   installations: Installation[];
   billings: Billing[];
   payerAccounts: PayerAccount[];
